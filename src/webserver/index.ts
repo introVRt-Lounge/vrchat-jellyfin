@@ -8,6 +8,7 @@ import { ProxyOptions, SubtitleMethod } from "../jellyfin/proxy/proxy";
 import { isAllowedImageType, sanitizeImageQuery } from "../jellyfin/imageUrl";
 import { buildUiConfig } from "./uiConfig";
 import { initAlbumRequests, initMovieRequests } from "../request";
+import { mountYoutubeRoutes } from "../youtube/youtubeRoutes";
 import { decodeAccessJwtPayload } from "../request/accessIdentity";
 import {
     allowsExtendedTtl,
@@ -115,6 +116,7 @@ app.get("/config", (_req, res) => {
 
 const movieRequestRuntime = initMovieRequests(app);
 const albumRequestRuntime = initAlbumRequests(app);
+mountYoutubeRoutes(app);
 
 // Legacy endpoint - keep for backward compatibility
 app.get("/i", requireJellyfin, async (req, res) => {

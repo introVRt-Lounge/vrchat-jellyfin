@@ -4,6 +4,9 @@ LABEL maintainer="gurrrrrrett3 <gart@gart.sh>"
 LABEL version="1.0"
 LABEL description="a Jellyfin client for VRChat."
 
+RUN apk add --no-cache python3 py3-pip ffmpeg \
+    && pip3 install --break-system-packages --no-cache-dir "yt-dlp[default]"
+
 WORKDIR /app
 
 COPY package.json /app/package.json

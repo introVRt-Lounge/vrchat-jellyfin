@@ -6,6 +6,7 @@ import { formatRuntime } from '../formatRuntime';
 import { fetchUiConfig } from '../uiConfig';
 import AlbumRequestPanel from '../components/AlbumRequestPanel';
 import AlbumWantShelf from '../components/AlbumWantShelf';
+import YoutubeListenPanel from '../components/YoutubeListenPanel';
 
 interface AlbumItem {
   itemId: string;
@@ -30,11 +31,15 @@ function ListenLibraryPage() {
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [albumRequestsEnabled, setAlbumRequestsEnabled] = useState(false);
+  const [youtubePasteEnabled, setYoutubePasteEnabled] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
     void fetchUiConfig().then((cfg) => {
-      if (!cancelled) setAlbumRequestsEnabled(Boolean(cfg.albumRequestsEnabled));
+      if (!cancelled) {
+        setAlbumRequestsEnabled(Boolean(cfg.albumRequestsEnabled));
+        setYoutubePasteEnabled(cfg.youtubePasteEnabled !== false);
+      }
     });
     return () => {
       cancelled = true;
@@ -234,6 +239,10 @@ function ListenLibraryPage() {
         <div className="mt-10 pt-8 border-t border-gray-800 max-w-xl mx-auto">
           <AlbumRequestPanel seedQuery={searchQuery} emphasize={albums.length === 0} />
         </div>
+      )}
+
+      {youtubePasteEnabled && searchingActive && !searching && (
+        <YoutubeListenPanel seedQuery={searchQuery} />
       )}
 
       {albumRequestsEnabled && <AlbumWantShelf />}
