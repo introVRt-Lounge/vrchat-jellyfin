@@ -12,12 +12,14 @@ The player is the bottleneck. The winning move is almost always: bake first, pas
 flowchart LR
   search["Search or latest 20"] --> local["Jellyfin files"]
   search --> request["Lidarr request"]
-  search --> yt["YouTube watch URL"]
+  search --> yt["YouTube hit"]
   local --> bake["One MP4 bake"]
   request --> jelly["Arrives in Jellyfin"]
+  yt --> acquire["yt-dlp style acquire"]
+  acquire --> jelly
   jelly --> bake
   bake --> paste["VRChat paste URL"]
-  yt --> avpro["AVPro player"]
+  yt --> avpro["AVPro watch URL"]
 ```
 
 ## Inventory
@@ -44,13 +46,16 @@ Kill test: if request-to-paste takes hours, this is a library desk. Show ETA, qu
 
 ### YouTube and Spotify
 
-YouTube is the total-selection path VRChat already built. AVPro plays a `youtube.com/watch` URL. Listen can search, copy the official watch URL, and tell the room to use AVPro.
+YouTube is the total-selection path. Two open routes:
 
-YouTube terms allow personal non-commercial viewing and showing videos through the embeddable player. Download, rebroadcast, and public screening sit outside that grant. Rip YouTube audio into our bake is a closed path.
+- **YouTube paste:** AVPro plays a `youtube.com/watch` URL. Listen searches, copies the official watch URL, and the room uses AVPro.
+- **YouTube acquire:** location shift. Search finds the YouTube hit, an existing yt-dlp-style acquire lands the audio or video in the library, Jellyfin sees it, Listen bakes the same MP4 paste URL. Unity players, visual bake, Instant Mix, and prebaked sets all work on that file. This is the same acquire habit already used off this desk.
 
-Spotify user terms grant personal non-commercial access and forbid redistributing Content. User guidelines forbid ripping, recording, broadcasting, or making Content available to the public. Developer streaming is Premium, approved devices, and no stream-ripping. Unapproved restream of Spotify into VRChat is a closed path.
+YouTube terms still name download and rebroadcast outside the personal-view grant. The operator decision is that acquire is a location shift of a path already in use, then the shipped bake desk. Keep acquire private to this lounge desk. Do not publish a public rip front door.
 
-Spotify can still be a discovery and request signal: search a track, map it to MusicBrainz, check the local library, else send it to Lidarr. The official Spotify app stays the place people hear Spotify.
+Spotify user terms grant personal non-commercial access and forbid redistributing Content. User guidelines forbid ripping, recording, broadcasting, or making Content available to the public. Developer streaming is Premium, approved devices, and no stream-ripping. Unapproved restream of Spotify into VRChat stays closed.
+
+Spotify can still be a discovery and request signal: search a track, map it to MusicBrainz, check the local library, else send it to Lidarr or YouTube acquire. The official Spotify app stays the place people hear Spotify.
 
 ### DJ, mix, radio
 
@@ -105,14 +110,15 @@ Each path is a pickable direction. Mix them. Sequence still matters: Desk first 
 | **Desk** | Collapse duplicate albums, bake a single track, Instant Mix radio, remint, duplicate-aware search | Shipped Listen | If people still cannot find a complete album in two searches, Desk is unfinished |
 | **Want** | Empty search opens Lidarr lookup, queue, Discord ready ping, optional auto-bake | Desk search, Lidarr API | Request-to-paste measured in hours with no ETA |
 | **YouTube paste** | Search copies an official watch URL and tells the room to use AVPro | AVPro worlds | Nobody uses it because lounge worlds are Unity-only |
-| **Signal** | Spotify or MusicBrainz title maps to have / request, never playback | Want | Mapping misses more often than Lidarr lookup by hand |
+| **YouTube acquire** | yt-dlp-style acquire into the library, then the same bake and paste URL | Desk bake | Acquire is flaky, wrong video, or slower than Lidarr for titles we can actually get on disk |
+| **Signal** | Spotify or MusicBrainz title maps to have / request / YouTube acquire, never Spotify playback | Want or YouTube acquire | Mapping misses more often than Lidarr lookup by hand |
 | **Sets** | Pre-baked mixes, nightly latest-20 radio, Discord request line | Desk bake | Mix bake slower than just pasting the album |
 | **Visual bake** | Spectrum or waveform burned into the MP4 | Desk bake | Quest playback stutters or people mute the picture anyway |
 | **Lounge ops** | Discord now-playing, group queue, explicit/hour filters | Desk mint | Discord noise with no extra pastes |
 | **Listen world** | AudioLink club, record-shop walls, OSC mint from VR | Desk URLs, a world project | World never ships, paste desk still does the real work |
 | **Live decks** | Two AVPro players, Udon mixer, five-second load scheduler | Listen world | Sync and late-join failures in a real instance |
 | **Open shelves** | Archive.org, Jamendo, ccMixter as extra legal sources | Desk bake | Catalog too thin or licenses too messy for lounge paste |
-| **Closed** | Spotify restream, YouTube rip into our bake | None | Terms and copyright. Do not implement |
+| **Closed** | Spotify restream | None | Terms. Do not implement |
 
 ```mermaid
 flowchart TD
@@ -120,14 +126,15 @@ flowchart TD
   desk["Desk: clones, track bake, Instant Mix, remint"]
   want["Want: Lidarr request desk"]
   yt["YouTube paste: AVPro watch URL"]
-  signal["Signal: Spotify or MusicBrainz to have or request"]
+  acquire["YouTube acquire: yt-dlp style into the library"]
+  signal["Signal: Spotify or MusicBrainz to have, request, or acquire"]
   sets["Sets: prebaked mixes and nightly radio"]
   visual["Visual bake: spectrum in the MP4"]
   ops["Lounge ops: Discord, queue, filters"]
   world["Listen world: AudioLink, OSC, record shop"]
   decks["Live decks: two AVPro players"]
   shelves["Open shelves: Archive.org, Jamendo, ccMixter"]
-  closed["Closed: Spotify restream and YouTube rip"]
+  closed["Closed: Spotify restream"]
 
   now --> desk
   desk --> want
@@ -135,19 +142,22 @@ flowchart TD
   desk --> visual
   desk --> ops
   desk --> yt
+  desk --> acquire
   want --> signal
+  acquire --> signal
+  acquire --> sets
+  acquire --> visual
   desk --> world
   world --> decks
   desk --> shelves
-  yt -.-> closed
   signal -.-> closed
 ```
 
 ## Suggested first pick
 
-**Desk**, then **Want**. That turns Listen from a working album MP4 into a desk. YouTube paste is the cheap total-selection experiment if AVPro is actually how the room listens.
+**Desk**, then **Want**. That turns Listen from a working album MP4 into a desk. **YouTube acquire** is the total-selection path that still ends in a Unity-safe MP4. **YouTube paste** is the cheap AVPro shortcut when the world already plays watch URLs.
 
-Cheapest falsification: add YouTube search that copies a watch URL, and a Lidarr request on empty local search. If people still paste albums from the latest 20, the Listen world can wait.
+Cheapest falsification: one YouTube hit acquired into the library, then the existing album bake. If that file pastes and plays in a Unity world, acquire is real. If the room only uses AVPro watch URLs, paste is enough and acquire can wait.
 
 ## Current library notes
 
