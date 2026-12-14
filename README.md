@@ -10,7 +10,7 @@ a Jellyfin client designed for VRChat
 >
 > Browse Jellyfin libraries in a HeroUI web UI, pick subtitles, and mint a **capability stream URL** (`/v/<id>`) you paste into VRChat / ChilloutVR / Resonite. Artwork is proxied through this app (`/img/...`) so browsers never see Jellyfin hostnames or API keys. Optional Widgetbot event chat (env `DISCORD_GUILD_ID` + `DISCORD_CHANNEL_ID`) and a Lounge cyberpunk skin (`UI_THEME=lounge`) are configured at runtime via `GET /config`. Optional **movie requests** from the Movies library (Radarr + Discord channel webhook) — see [docs/movie-requests.md](docs/movie-requests.md).
 >
-> **Listen:** open the Listen tab, pick a music library, then search or pick from the 20 newest albums and **Make one stream**. The library page does not load the whole catalog. The server joins the album tracks in disc/track order into one still-art H.264/AAC MP4 and mints the same kind of `/v/<id>` URL. VRChat video players take one pasted URL, so the album has to be one file before it goes in-world.
+> **Listen:** open the Listen tab, pick a music library, then search or pick from the 20 newest albums and **Make one stream**. The library page does not load the whole catalog. The server joins the album tracks in disc/track order into one still-art H.264/AAC MP4 and mints the same kind of `/v/<id>` URL. VRChat video players take one pasted URL, so the album has to be one file before it goes in-world. Later Listen directions live in [docs/listen-brainstorm.md](docs/listen-brainstorm.md).
 >
 > ### Still aspirational
 >
@@ -182,6 +182,7 @@ For albums: **Listen** → music library → latest 20 or search → album → *
 - [ ] Audio track selection
 - [x] HeroUI web interface (libraries → items → mint URL)
 - [x] Listen: latest 20 albums plus search, bake one album into a single MP4 stream URL
+- [x] Listen brainstorm map: [docs/listen-brainstorm.md](docs/listen-brainstorm.md)
 - [ ] Jellyfin cast API / Chromecast-style remote (aspirational)
 - [ ] Video stream generation (splash screen with instructions, etc)
 - [x] Docker / GHCR (`ghcr.io/introvrt-lounge/vrchat-jellyfin`)
