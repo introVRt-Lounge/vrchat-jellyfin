@@ -3,7 +3,7 @@
 Listen search can also look up YouTube. Two lounge routes:
 
 - **Paste:** copy the official watch URL. AVPro worlds can play that URL. Unity players still need a baked MP4.
-- **Acquire:** private lounge location shift. The server lands audio in the configured library inbox, then Listen can bake the same capability URL once Jellyfin sees the files.
+- **Acquire:** private lounge location shift. The server lands audio in the configured library inbox, then Listen search can find the parent album by track title and bake the same capability URL once Jellyfin sees the files.
 
 This desk is private. It is not a public rip front door.
 
