@@ -1,8 +1,10 @@
 // src/jellyfin/proxy/proxyManager.ts
 
+import { unlinkSync } from "fs";
 import Proxy, { ProxyOptions, PersistedProxy } from "./proxy";
 import ProxyStore from "./proxyStore";
 import { defaultTtlMs } from "./streamTtl";
+import { bakedAudioFilePath } from "../../audio/bakedStream";
 
 export default class ProxyManager {
     public static proxies: Map<string, Proxy> = new Map();
@@ -61,8 +63,10 @@ export default class ProxyManager {
     }
 
     public static deleteProxy(id: string) {
+        const proxy = ProxyManager.proxies.get(id);
         const deleted = ProxyManager.proxies.delete(id);
         if (deleted) {
+            ProxyManager.unlinkBakedFile(proxy);
             ProxyManager.persist();
         }
         return deleted;
@@ -76,12 +80,23 @@ export default class ProxyManager {
         let removed = 0;
         ProxyManager.proxies.forEach((proxy) => {
             if (ProxyManager.isExpired(proxy)) {
+                ProxyManager.unlinkBakedFile(proxy);
                 ProxyManager.proxies.delete(proxy.id);
                 removed++;
             }
         });
         if (removed > 0) {
             ProxyManager.persist();
+        }
+    }
+
+    private static unlinkBakedFile(proxy: Proxy | undefined) {
+        const filePath = bakedAudioFilePath(proxy);
+        if (!filePath) return;
+        try {
+            unlinkSync(filePath);
+        } catch {
+            // Missing bake file is fine; the capability is already gone.
         }
     }
 

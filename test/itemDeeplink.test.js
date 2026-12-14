@@ -30,6 +30,13 @@ describe("resolveItemDeeplink", () => {
         );
     });
 
+    it("MusicAlbum opens the album Listen page", () => {
+        assert.deepEqual(
+            resolveItemDeeplink({ itemId: "alb1", name: "Night Drive", type: "MusicAlbum" }),
+            { action: "album", albumId: "alb1" },
+        );
+    });
+
     it("unknown types are unsupported", () => {
         assert.deepEqual(
             resolveItemDeeplink({ itemId: "f1", name: "Folder", type: "Folder" }),

@@ -55,6 +55,10 @@ function ItemPage() {
           navigate(`/season/${next.seasonId}`, { replace: true });
           return;
         }
+        if (next.action === 'album') {
+          navigate(`/album/${next.albumId}`, { replace: true });
+          return;
+        }
         if (next.action === 'unsupported') {
           setError(`Cannot mint a ${next.type} from this link.`);
           setLoading(false);

@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Card, CardBody, CardHeader, Button } from '@heroui/react';
 import { useNavigate } from 'react-router-dom';
 import DiscordChatEmbed from '../components/DiscordChatEmbed';
+import HomeModeNav from '../components/HomeModeNav';
+import { isWatchLibrary } from '../../src/jellyfin/libraryModes';
 
 interface Library {
   itemId: string;
@@ -9,8 +11,6 @@ interface Library {
   type: string;
   thumbnailUrl: string | null;
 }
-
-const BROWSEABLE = new Set(['movies', 'tvshows']);
 
 function libraryLabel(type: string): string {
   const t = (type || '').toLowerCase();
@@ -33,9 +33,7 @@ function LibrariesPage() {
           throw new Error(`Failed to fetch libraries: ${response.status}`);
         }
         const data: Library[] = await response.json();
-        setLibraries(
-          data.filter((lib) => BROWSEABLE.has((lib.type || '').toLowerCase())),
-        );
+        setLibraries(data.filter((lib) => isWatchLibrary(lib.type)));
       } catch (err) {
         console.error('Error fetching libraries:', err);
         setError('Failed to load libraries. Please try again later.');
@@ -65,10 +63,13 @@ function LibrariesPage() {
     </header>
   );
 
+  const modeNav = <HomeModeNav mode="watch" />;
+
   if (loading) {
     return (
       <div className="p-4 sm:p-8 max-w-6xl mx-auto">
         {brandHeader}
+        {modeNav}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
           {[1, 2, 3].map((i) => (
             <Card key={i} className="bg-gray-800 animate-pulse">
@@ -90,6 +91,7 @@ function LibrariesPage() {
     return (
       <div className="p-4 sm:p-8 max-w-6xl mx-auto">
         {brandHeader}
+        {modeNav}
         <div className="text-red-400 text-center" role="alert">
           <p>{error}</p>
           <Button
@@ -109,6 +111,7 @@ function LibrariesPage() {
     return (
       <div className="p-4 sm:p-8 max-w-6xl mx-auto">
         {brandHeader}
+        {modeNav}
         <div className="text-center py-12 text-gray-400">
           <p>No movie or TV libraries found on this Jellyfin account.</p>
         </div>
@@ -120,6 +123,7 @@ function LibrariesPage() {
   return (
     <div className="p-4 sm:p-8 max-w-6xl mx-auto">
       {brandHeader}
+      {modeNav}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
         {libraries.map((library) => (
           <Card
