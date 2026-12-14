@@ -17,6 +17,8 @@ export interface UiConfig {
   } | null;
   movieRequestsEnabled: boolean;
   albumRequestsEnabled: boolean;
+  youtubePasteEnabled: boolean;
+  youtubeAcquireEnabled: boolean;
   streamUrlDurations: StreamDurationOption[];
   streamUrlDefaultHours: number;
   streamUrlExtendedRoleGated: boolean;
@@ -29,6 +31,8 @@ export const DEFAULT_UI_CONFIG: UiConfig = {
   discord: null,
   movieRequestsEnabled: false,
   albumRequestsEnabled: false,
+  youtubePasteEnabled: true,
+  youtubeAcquireEnabled: false,
   streamUrlDurations: [{ id: '24h', label: '24 hours', hours: 24, extended: false }],
   streamUrlDefaultHours: 24,
   streamUrlExtendedRoleGated: false,
@@ -55,6 +59,8 @@ export async function fetchUiConfig(): Promise<UiConfig> {
     const discord = guildId && channelId ? { guildId, channelId } : null;
     const movieRequestsEnabled = Boolean(data.movieRequestsEnabled);
     const albumRequestsEnabled = Boolean(data.albumRequestsEnabled);
+    const youtubePasteEnabled = data.youtubePasteEnabled !== false;
+    const youtubeAcquireEnabled = Boolean(data.youtubeAcquireEnabled);
     const streamUrlDurations = Array.isArray(data.streamUrlDurations)
       ? data.streamUrlDurations.filter(
           (d): d is StreamDurationOption =>
@@ -79,6 +85,8 @@ export async function fetchUiConfig(): Promise<UiConfig> {
       discord,
       movieRequestsEnabled,
       albumRequestsEnabled,
+      youtubePasteEnabled,
+      youtubeAcquireEnabled,
       streamUrlDurations:
         streamUrlDurations.length > 0
           ? streamUrlDurations

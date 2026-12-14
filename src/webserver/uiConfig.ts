@@ -9,6 +9,7 @@ import {
     type StreamDurationOption,
 } from "../jellyfin/proxy/streamTtl";
 import { buildOciHlsPublishConfig } from "../oci/config";
+import { youtubeAcquireEnabled, youtubePasteEnabled } from "../youtube/youtubePaste";
 
 export type UiTheme = "default" | "lounge";
 
@@ -22,6 +23,8 @@ export interface UiConfig {
     movieRequestsEnabled: boolean;
     /** Empty-search album request CTA. */
     albumRequestsEnabled: boolean;
+    youtubePasteEnabled: boolean;
+    youtubeAcquireEnabled: boolean;
     /** Capability stream URL duration presets for the mint UI. */
     streamUrlDurations: StreamDurationOption[];
     streamUrlDefaultHours: number;
@@ -62,6 +65,8 @@ export function buildUiConfig(env: NodeJS.ProcessEnv = process.env): UiConfig {
         discord,
         movieRequestsEnabled: buildMovieRequestFeatureConfig(env).enabled,
         albumRequestsEnabled: buildAlbumRequestFeatureConfig(env).enabled,
+        youtubePasteEnabled: youtubePasteEnabled(env),
+        youtubeAcquireEnabled: youtubeAcquireEnabled(env),
         streamUrlDurations,
         streamUrlDefaultHours,
         streamUrlExtendedRoleGated: extendedRoleIds(env).length > 0,
