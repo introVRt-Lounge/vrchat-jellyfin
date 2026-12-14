@@ -44,6 +44,34 @@ function AlbumMintModal({
   const [ttlHours, setTtlHours] = useState(24);
   const [extendedGated, setExtendedGated] = useState(false);
   const [mixTracks, setMixTracks] = useState<Array<{ itemId: string; name: string | null; artist: string | null }>>([]);
+  const [mixSeed, setMixSeed] = useState('');
+  const [mixCount, setMixCount] = useState(20);
+  const [mixCanExtend, setMixCanExtend] = useState(false);
+  const [mixMax, setMixMax] = useState(100);
+  const [extending, setExtending] = useState(false);
+
+  const loadMix = async (seed: string, count: number, cancelled: () => boolean) => {
+    if (!previewPath) return;
+    const url = `${previewPath}?seed=${encodeURIComponent(seed)}&count=${count}`;
+    const response = await fetch(url);
+    const data = (await response.json().catch(() => ({}))) as {
+      tracks?: Array<{ itemId: string; name: string | null; artist: string | null }>;
+      seed?: string;
+      count?: number;
+      canExtend?: boolean;
+      max?: number;
+      error?: string;
+    };
+    if (cancelled()) return;
+    if (!response.ok || !Array.isArray(data.tracks)) {
+      throw new Error(data.error || 'Could not build this mix');
+    }
+    setMixTracks(data.tracks);
+    setMixSeed(typeof data.seed === 'string' ? data.seed : seed);
+    setMixCount(typeof data.count === 'number' ? data.count : data.tracks.length);
+    setMixCanExtend(Boolean(data.canExtend));
+    if (typeof data.max === 'number') setMixMax(data.max);
+  };
 
   useEffect(() => {
     if (!isOpen) return;
@@ -53,6 +81,8 @@ function AlbumMintModal({
     setCopied(false);
     setProgress(null);
     setMixTracks([]);
+    setMixCanExtend(false);
+    setMixCount(20);
     let cancelled = false;
     fetchUiConfig().then((cfg) => {
       if (cancelled) return;
@@ -61,17 +91,29 @@ function AlbumMintModal({
       setExtendedGated(cfg.streamUrlExtendedRoleGated);
     });
     if (previewPath) {
-      fetch(previewPath)
-        .then(async (response) => {
-          const data = (await response.json().catch(() => ({}))) as { tracks?: Array<{ itemId: string; name: string | null; artist: string | null }> };
-          if (!cancelled && response.ok && Array.isArray(data.tracks)) setMixTracks(data.tracks);
-        })
-        .catch(() => undefined);
+      const seed = `mix${Math.random().toString(36).slice(2, 10)}`;
+      setMixSeed(seed);
+      loadMix(seed, 20, () => cancelled).catch((err) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : 'Could not build this mix');
+      });
     }
     return () => {
       cancelled = true;
     };
   }, [isOpen, albumId, previewPath]);
+
+  const extendMix = async () => {
+    if (!mixSeed || !mixCanExtend) return;
+    setExtending(true);
+    setError(null);
+    try {
+      await loadMix(mixSeed, mixCount + 20, () => false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not extend this mix');
+    } finally {
+      setExtending(false);
+    }
+  };
 
   const handleBake = async () => {
     setLoading(true);
@@ -81,7 +123,9 @@ function AlbumMintModal({
       const response = await fetch(streamPath || `/albums/${albumId}/stream`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ttlHours }),
+        body: JSON.stringify(
+          previewPath ? { ttlHours, seed: mixSeed, count: mixCount } : { ttlHours },
+        ),
       });
       let data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
       if (!response.ok && response.status !== 202) {
@@ -163,6 +207,16 @@ function AlbumMintModal({
                 </li>
               ))}
             </ol>
+          )}
+          {previewPath && mixCanExtend && !generatedUrl && (
+            <div className="rounded border border-gray-700 p-3">
+              <p className="text-sm text-gray-300">
+                Add another 20 tracks to this mix? This mix can grow to {mixMax} tracks.
+              </p>
+              <Button className="mt-2" size="sm" variant="flat" isLoading={extending} onPress={extendMix}>
+                Add another 20
+              </Button>
+            </div>
           )}
           <Select
             label="URL lifetime"

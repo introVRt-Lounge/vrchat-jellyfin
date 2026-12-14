@@ -26,8 +26,72 @@ export type SimilarArtist = {
     score: number;
 };
 
-export function mixBakeKey(albumId: string): string {
-    return `mix2:${albumId}`;
+export const MIX_BATCH = 20;
+export const MIX_MAX = 100;
+
+export function mixBakeKey(albumId: string, seed: string, count: number): string {
+    return `mix3:${albumId}:${seed}:${count}`;
+}
+
+export function parseMixBakeKey(bakeKey: string): { albumId: string; seed: string; count: number } | null {
+    const match = /^mix3:([^:]+):([^:]+):(\d+)$/.exec(bakeKey);
+    if (!match) return null;
+    const count = Number(match[3]);
+    if (!Number.isFinite(count) || count < 1) return null;
+    return { albumId: match[1], seed: match[2], count };
+}
+
+export function normalizeMixSeed(seed: unknown): string {
+    const value = typeof seed === "string" ? seed.trim() : "";
+    if (/^[A-Za-z0-9_-]{1,64}$/.test(value)) return value;
+    return "";
+}
+
+export function normalizeMixCount(count: unknown): number {
+    const value = typeof count === "number" ? count : Number(count);
+    if (!Number.isFinite(value)) return MIX_BATCH;
+    const rounded = Math.ceil(value / MIX_BATCH) * MIX_BATCH;
+    return Math.min(MIX_MAX, Math.max(MIX_BATCH, rounded));
+}
+
+function hashSeed(seed: string): number {
+    let hash = 2166136261;
+    for (let i = 0; i < seed.length; i += 1) {
+        hash ^= seed.charCodeAt(i);
+        hash = Math.imul(hash, 16777619);
+    }
+    return hash >>> 0;
+}
+
+/** Fisher-Yates with a seeded mulberry32 generator so preview and bake share an order. */
+export function shuffleTracks<T>(tracks: T[], seed: string): T[] {
+    const shuffled = tracks.slice();
+    let state = hashSeed(seed) || 1;
+    const random = () => {
+        state |= 0;
+        state = (state + 0x6d2b79f5) | 0;
+        let t = Math.imul(state ^ (state >>> 15), 1 | state);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    for (let i = shuffled.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(random() * (i + 1));
+        const swap = shuffled[i];
+        shuffled[i] = shuffled[j];
+        shuffled[j] = swap;
+    }
+    return shuffled;
+}
+
+/** Shuffle each batch of 20 on its own so an extension keeps the earlier page. */
+export function selectMixWindow<T>(tracks: T[], seed: string, count: number): T[] {
+    const limit = Math.min(MIX_MAX, Math.max(1, Math.floor(count) || MIX_BATCH), tracks.length);
+    const selected: T[] = [];
+    for (let start = 0; start < limit; start += MIX_BATCH) {
+        const batch = tracks.slice(start, Math.min(start + MIX_BATCH, limit));
+        selected.push(...shuffleTracks(batch, `${seed}:${start}`));
+    }
+    return selected;
 }
 
 export function artistNameMatches(wanted: string, candidate: string): boolean {
