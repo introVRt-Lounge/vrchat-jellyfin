@@ -33,7 +33,7 @@ flowchart LR
 - Ken Burns cover, lyrics as burned-in karaoke, or a second lyric surface for people who want to sing.
 - Prefer a complete copy when an older rip is short.
 - Recently played, resume-from-track, remint after the capability URL expires.
-- Artist, genre, decade, and late-night radio. Instant Mix already exists: `GET /Albums/{id}/InstantMix` returns random tracks from that album's genres.
+- Artist, genre, decade, and late-night radio. Album radio starts with the seed album, then fills from ListenBrainz similar artists that exist in the local library. Jellyfin Instant Mix is a random draw from the album's genre tags, which is too broad for radio.
 - Duplicate-aware search: one Enigma MCMXC card with copy count, track count, and year.
 - Music videos already in the library as a Listen sibling of Watch.
 - Audiobooks, DJ mixes, and live tapes that already live in the music library, treated as long-form albums.

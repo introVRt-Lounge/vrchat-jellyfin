@@ -163,6 +163,7 @@ function AlbumPage() {
         albumName={`${album.name || 'Untitled album'} Instant Mix`}
         trackCount={20}
         streamPath={`/albums/${album.itemId}/mix`}
+        previewPath={`/albums/${album.itemId}/mix`}
         heading="Instant Mix radio"
       />
       <AlbumMintModal

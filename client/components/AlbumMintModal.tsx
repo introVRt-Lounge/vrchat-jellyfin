@@ -19,6 +19,7 @@ interface AlbumMintModalProps {
   trackCount: number;
   streamPath?: string;
   heading?: string;
+  previewPath?: string;
 }
 
 function AlbumMintModal({
@@ -29,6 +30,7 @@ function AlbumMintModal({
   trackCount,
   streamPath,
   heading,
+  previewPath,
 }: AlbumMintModalProps) {
   const [generatedUrl, setGeneratedUrl] = useState('');
   const [expiresAt, setExpiresAt] = useState<string | null>(null);
@@ -41,6 +43,7 @@ function AlbumMintModal({
   ]);
   const [ttlHours, setTtlHours] = useState(24);
   const [extendedGated, setExtendedGated] = useState(false);
+  const [mixTracks, setMixTracks] = useState<Array<{ itemId: string; name: string | null; artist: string | null }>>([]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -49,6 +52,7 @@ function AlbumMintModal({
     setError(null);
     setCopied(false);
     setProgress(null);
+    setMixTracks([]);
     let cancelled = false;
     fetchUiConfig().then((cfg) => {
       if (cancelled) return;
@@ -56,10 +60,18 @@ function AlbumMintModal({
       setTtlHours(cfg.streamUrlDefaultHours);
       setExtendedGated(cfg.streamUrlExtendedRoleGated);
     });
+    if (previewPath) {
+      fetch(previewPath)
+        .then(async (response) => {
+          const data = (await response.json().catch(() => ({}))) as { tracks?: Array<{ itemId: string; name: string | null; artist: string | null }> };
+          if (!cancelled && response.ok && Array.isArray(data.tracks)) setMixTracks(data.tracks);
+        })
+        .catch(() => undefined);
+    }
     return () => {
       cancelled = true;
     };
-  }, [isOpen, albumId]);
+  }, [isOpen, albumId, previewPath]);
 
   const handleBake = async () => {
     setLoading(true);
@@ -105,6 +117,11 @@ function AlbumMintModal({
               `Album bake status failed: ${poll.status}`,
           );
         }
+        if (Array.isArray(data.tracks)) {
+          setMixTracks(
+            data.tracks as Array<{ itemId: string; name: string | null; artist: string | null }>,
+          );
+        }
       }
       if (data.status !== 'ready' || typeof data.proxyId !== 'string') {
         throw new Error('Album bake timed out');
@@ -133,9 +150,20 @@ function AlbumMintModal({
         <ModalHeader>{heading || 'Make one stream'}</ModalHeader>
         <ModalBody>
           <p className="text-gray-300">
-            {albumName} · {trackCount} {trackCount === 1 ? 'track' : 'tracks'} joined in album
-            order. The headset gets one MP4 URL, the same paste flow as movies.
+            {albumName} · {mixTracks.length || trackCount}{' '}
+            {(mixTracks.length || trackCount) === 1 ? 'track' : 'tracks'} joined into one MP4.
+            The headset gets one URL, the same paste flow as movies.
           </p>
+          {mixTracks.length > 0 && (
+            <ol className="max-h-48 overflow-auto text-sm text-gray-300 list-decimal pl-5">
+              {mixTracks.map((track) => (
+                <li key={track.itemId}>
+                  {track.artist ? `${track.artist} - ` : ''}
+                  {track.name || 'Untitled'}
+                </li>
+              ))}
+            </ol>
+          )}
           <Select
             label="URL lifetime"
             selectedKeys={new Set([String(ttlHours)])}

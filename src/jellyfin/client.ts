@@ -30,6 +30,7 @@ import {
 } from "./albumCatalog";
 import { ITEM_PAGE_SIZE, nextItemPageStart } from "./itemPages";
 import { RECENT_ALBUM_LIMIT, SEARCH_ALBUM_LIMIT } from "./albumListQuery";
+import { artistNameMatches } from "../audio/listenMix";
 import {
     albumSearchQueries,
     albumSearchTokens,
@@ -508,11 +509,12 @@ export default class JellyfinClient {
         album: AlbumListItem;
         tracks: AlbumTrack[];
         runtimeTicks: number;
+        musicBrainzArtistId: string | null;
     } | null> {
         const albumResponse = await getItemsApi(this._api).getItems({
             userId: this.userId!,
             ids: [albumId],
-            fields: [ItemFields.PrimaryImageAspectRatio],
+            fields: [ItemFields.PrimaryImageAspectRatio, ItemFields.ProviderIds],
         });
         const albumItem = albumResponse.data.Items?.[0];
         if (!albumItem || albumItem.Type !== "MusicAlbum") {
@@ -554,7 +556,49 @@ export default class JellyfinClient {
             album,
             tracks,
             runtimeTicks: album.runtimeTicks ?? totalRuntimeTicks(tracks),
+            musicBrainzArtistId: albumItem.ProviderIds?.MusicBrainzAlbumArtist || null,
         };
+    }
+
+    public async getLocalArtistTracks(
+        artistName: string,
+        artistMbid: string,
+        limit = 4,
+    ): Promise<Array<AlbumTrack & { artist: string | null; artistMbid: string | null }>> {
+        const artists = await getItemsApi(this._api).getItems({
+            userId: this.userId!,
+            searchTerm: artistName,
+            recursive: true,
+            includeItemTypes: [BaseItemKind.MusicArtist],
+            limit: 12,
+            fields: [ItemFields.ProviderIds],
+        });
+        const match = (artists.data.Items || []).find((item) => {
+            if (!item.Id || !item.Name) return false;
+            if (!artistNameMatches(artistName, item.Name)) return false;
+            const localMbid = item.ProviderIds?.MusicBrainzArtist;
+            return !localMbid || !artistMbid || localMbid === artistMbid;
+        });
+        if (!match?.Id) return [];
+        const tracks = await getItemsApi(this._api).getItems({
+            userId: this.userId!,
+            artistIds: [match.Id],
+            recursive: true,
+            includeItemTypes: [BaseItemKind.Audio],
+            limit,
+            fields: [ItemFields.ProviderIds],
+        });
+        const rows: Array<AlbumTrack & { artist: string | null; artistMbid: string | null }> = [];
+        for (const item of tracks.data.Items || []) {
+            const track = mapAlbumTrack(item);
+            if (!track) continue;
+            rows.push({
+                ...track,
+                artist: item.AlbumArtist || item.Artists?.[0] || artistName,
+                artistMbid: item.ProviderIds?.MusicBrainzArtist || artistMbid,
+            });
+        }
+        return rows;
     }
 
     /**
