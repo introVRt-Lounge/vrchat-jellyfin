@@ -17,6 +17,8 @@ interface AlbumMintModalProps {
   albumId: string;
   albumName: string;
   trackCount: number;
+  streamPath?: string;
+  heading?: string;
 }
 
 function AlbumMintModal({
@@ -25,6 +27,8 @@ function AlbumMintModal({
   albumId,
   albumName,
   trackCount,
+  streamPath,
+  heading,
 }: AlbumMintModalProps) {
   const [generatedUrl, setGeneratedUrl] = useState('');
   const [expiresAt, setExpiresAt] = useState<string | null>(null);
@@ -62,7 +66,7 @@ function AlbumMintModal({
     setError(null);
     setProgress('Starting album bake…');
     try {
-      const response = await fetch(`/albums/${albumId}/stream`, {
+      const response = await fetch(streamPath || `/albums/${albumId}/stream`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ttlHours }),
@@ -126,7 +130,7 @@ function AlbumMintModal({
   return (
     <Modal isOpen={isOpen} onClose={onClose} size="lg">
       <ModalContent>
-        <ModalHeader>Make one stream</ModalHeader>
+        <ModalHeader>{heading || 'Make one stream'}</ModalHeader>
         <ModalBody>
           <p className="text-gray-300">
             {albumName} · {trackCount} {trackCount === 1 ? 'track' : 'tracks'} joined in album

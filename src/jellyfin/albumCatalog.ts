@@ -31,6 +31,7 @@ export type AlbumListItem = {
     year: number | null;
     runtimeTicks: number | null;
     thumbnailUrl: string | null;
+    copyCount?: number;
 };
 
 export type AlbumTrack = {

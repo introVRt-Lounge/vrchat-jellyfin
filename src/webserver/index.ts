@@ -36,6 +36,7 @@ import {
 import { runAlbumBakeJob, audioBakeDir } from "../audio/albumStream";
 import { bakedAudioFilePath, isBakedAudioProxy, isSafeBakedPath } from "../audio/bakedStream";
 import { parseAlbumListQuery } from "../jellyfin/albumListQuery";
+import { findReusableBake } from "../audio/bakeReuse";
 import { existsSync } from "fs";
 // SPA deep-link routes below mirror client/App.tsx.
 
@@ -207,10 +208,8 @@ app.get("/albums/:albumId", requireJellyfin, async (req, res) => {
     }
 });
 
-app.post("/albums/:albumId/stream", requireJellyfin, async (req, res) => {
-    const albumId = req.params.albumId;
+function readBakeTtl(req: express.Request, res: express.Response): number | null {
     const { ttlHours } = req.body || {};
-
     const jwt =
         req.header("cf-access-jwt-assertion") ||
         req.header("Cf-Access-Jwt-Assertion") ||
@@ -218,14 +217,40 @@ app.post("/albums/:albumId/stream", requireJellyfin, async (req, res) => {
     const payload = decodeAccessJwtPayload(jwt || "");
     const allowExtended = allowsExtendedTtl(payload);
     const wanted = resolveTtlMs(ttlHours, { allowExtended: true });
-
     if (wanted.extended && !allowExtended) {
         res.status(403).json({
             error: "Longer stream URLs require an admin Discord role.",
             defaultHours: Math.round(ProxyManager.PROXY_TIMEOUT / (60 * 60 * 1000)),
         });
+        return null;
+    }
+    return wanted.ttlMs;
+}
+
+function reuseOrStartBake(res: express.Response, bakeKey: string, ttlMs: number, label: string) {
+    const reused = findReusableBake(ProxyManager.getProxies(), bakeKey);
+    if (reused) {
+        res.json({
+            jobId: `reuse-${reused.id}`,
+            albumId: bakeKey,
+            status: "ready",
+            proxyId: reused.id,
+            expiresAt: reused.expiresAt(ProxyManager.PROXY_TIMEOUT).toISOString(),
+            statusUrl: `/v/${reused.id}`,
+            reused: true,
+        });
         return;
     }
+    const job = createAudioJob({ albumId: bakeKey, ttlMs });
+    console.log(`${label} bake accepted job=${job.jobId} key=${bakeKey}`);
+    startAudioJob(job.jobId);
+    res.status(202).json(audioJobPublicView(job));
+}
+
+app.post("/albums/:albumId/stream", requireJellyfin, async (req, res) => {
+    const albumId = req.params.albumId;
+    const ttlMs = readBakeTtl(req, res);
+    if (ttlMs == null) return;
 
     const details = await client.getAlbumDetails(albumId);
     if (!details) {
@@ -237,10 +262,31 @@ app.post("/albums/:albumId/stream", requireJellyfin, async (req, res) => {
         return;
     }
 
-    const job = createAudioJob({ albumId, ttlMs: wanted.ttlMs });
-    console.log(`Album bake accepted job=${job.jobId} album=${albumId} tracks=${details.tracks.length}`);
-    startAudioJob(job.jobId);
-    res.status(202).json(audioJobPublicView(job));
+    reuseOrStartBake(res, albumId, ttlMs, "Album");
+});
+
+app.post("/albums/:albumId/mix", requireJellyfin, async (req, res) => {
+    const albumId = req.params.albumId;
+    const ttlMs = readBakeTtl(req, res);
+    if (ttlMs == null) return;
+    const details = await client.getAlbumDetails(albumId);
+    if (!details) {
+        res.status(404).json({ error: "Album not found" });
+        return;
+    }
+    reuseOrStartBake(res, `mix:${albumId}`, ttlMs, "Instant Mix");
+});
+
+app.post("/tracks/:trackId/stream", requireJellyfin, async (req, res) => {
+    const trackId = req.params.trackId;
+    const ttlMs = readBakeTtl(req, res);
+    if (ttlMs == null) return;
+    const audio = await client.getAudioTrack(trackId);
+    if (!audio) {
+        res.status(404).json({ error: "Track not found" });
+        return;
+    }
+    reuseOrStartBake(res, trackId, ttlMs, "Track");
 });
 
 app.get("/items/:itemId/details", requireJellyfin, async (req, res) => {
