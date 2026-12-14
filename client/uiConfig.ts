@@ -16,6 +16,7 @@ export interface UiConfig {
     channelId: string;
   } | null;
   movieRequestsEnabled: boolean;
+  albumRequestsEnabled: boolean;
   streamUrlDurations: StreamDurationOption[];
   streamUrlDefaultHours: number;
   streamUrlExtendedRoleGated: boolean;
@@ -27,6 +28,7 @@ export const DEFAULT_UI_CONFIG: UiConfig = {
   theme: 'default',
   discord: null,
   movieRequestsEnabled: false,
+  albumRequestsEnabled: false,
   streamUrlDurations: [{ id: '24h', label: '24 hours', hours: 24, extended: false }],
   streamUrlDefaultHours: 24,
   streamUrlExtendedRoleGated: false,
@@ -52,6 +54,7 @@ export async function fetchUiConfig(): Promise<UiConfig> {
     const channelId = data.discord?.channelId?.trim() || '';
     const discord = guildId && channelId ? { guildId, channelId } : null;
     const movieRequestsEnabled = Boolean(data.movieRequestsEnabled);
+    const albumRequestsEnabled = Boolean(data.albumRequestsEnabled);
     const streamUrlDurations = Array.isArray(data.streamUrlDurations)
       ? data.streamUrlDurations.filter(
           (d): d is StreamDurationOption =>
@@ -75,6 +78,7 @@ export async function fetchUiConfig(): Promise<UiConfig> {
       theme,
       discord,
       movieRequestsEnabled,
+      albumRequestsEnabled,
       streamUrlDurations:
         streamUrlDurations.length > 0
           ? streamUrlDurations

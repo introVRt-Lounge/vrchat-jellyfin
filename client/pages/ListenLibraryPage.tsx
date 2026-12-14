@@ -3,6 +3,9 @@ import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { Input, Card, CardBody, Button } from '@heroui/react';
 import { MagnifyingGlassIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import { formatRuntime } from '../formatRuntime';
+import { fetchUiConfig } from '../uiConfig';
+import AlbumRequestPanel from '../components/AlbumRequestPanel';
+import AlbumWantShelf from '../components/AlbumWantShelf';
 
 interface AlbumItem {
   itemId: string;
@@ -26,6 +29,17 @@ function ListenLibraryPage() {
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [albumRequestsEnabled, setAlbumRequestsEnabled] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchUiConfig().then((cfg) => {
+      if (!cancelled) setAlbumRequestsEnabled(Boolean(cfg.albumRequestsEnabled));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (!libraryId) return;
@@ -215,6 +229,14 @@ function ListenLibraryPage() {
           )}
         </div>
       )}
+
+      {albumRequestsEnabled && searchingActive && !searching && (
+        <div className="mt-10 pt-8 border-t border-gray-800 max-w-xl mx-auto">
+          <AlbumRequestPanel seedQuery={searchQuery} emphasize={albums.length === 0} />
+        </div>
+      )}
+
+      {albumRequestsEnabled && <AlbumWantShelf />}
     </div>
   );
 }
