@@ -8,6 +8,8 @@ const {
     parseSimilarArtists,
     artistNameMatches,
     isMostlySilent,
+    fetchSimilarArtists,
+    setSimilarArtistTransportForTests,
 } = require("../dist/audio/listenMix");
 
 describe("ListenBrainz mix", () => {
@@ -65,5 +67,53 @@ describe("ListenBrainz mix", () => {
     it("rejects a track whose ffmpeg silencedetect covers the recording", () => {
         assert.equal(isMostlySilent({ durationSec: 326, silenceSec: 326 }), true);
         assert.equal(isMostlySilent({ durationSec: 240, silenceSec: 3 }), false);
+    });
+
+    it("retries a timed-out ListenBrainz similar-artist request over IPv4", async () => {
+        let calls = 0;
+        let family = null;
+        setSimilarArtistTransportForTests(async (_url, init) => {
+            calls += 1;
+            family = init.agent && init.agent.options ? init.agent.options.family : null;
+            if (calls < 3) {
+                const error = new Error("connect timed out");
+                error.code = "ETIMEDOUT";
+                throw error;
+            }
+            return {
+                ok: true,
+                status: 200,
+                json: async () => [{ name: "Enya", artist_mbid: "enya", score: 456 }],
+            };
+        });
+        try {
+            const rows = await fetchSimilarArtists("f1d1df24-91af-4d27-83a4-9b4ad29b37eb");
+            assert.equal(calls, 3);
+            assert.equal(family, 4);
+            assert.equal(rows[0].name, "Enya");
+        } finally {
+            setSimilarArtistTransportForTests(null);
+        }
+    });
+
+    it("reuses a fresh ListenBrainz similar-artist response for the same artist", async () => {
+        let calls = 0;
+        setSimilarArtistTransportForTests(async () => {
+            calls += 1;
+            return {
+                ok: true,
+                status: 200,
+                json: async () => [{ name: "Vangelis", artist_mbid: "vangelis", score: 400 }],
+            };
+        });
+        try {
+            const first = await fetchSimilarArtists("cache-artist");
+            const second = await fetchSimilarArtists("cache-artist");
+            assert.equal(calls, 1);
+            assert.equal(first[0].name, "Vangelis");
+            assert.equal(second[0].mbid, "vangelis");
+        } finally {
+            setSimilarArtistTransportForTests(null);
+        }
     });
 });
