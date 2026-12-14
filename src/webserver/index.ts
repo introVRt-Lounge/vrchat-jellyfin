@@ -7,7 +7,7 @@ import { client } from "../jellyfin";
 import { ProxyOptions, SubtitleMethod } from "../jellyfin/proxy/proxy";
 import { isAllowedImageType, sanitizeImageQuery } from "../jellyfin/imageUrl";
 import { buildUiConfig } from "./uiConfig";
-import { initMovieRequests } from "../request";
+import { initAlbumRequests, initMovieRequests } from "../request";
 import { decodeAccessJwtPayload } from "../request/accessIdentity";
 import {
     allowsExtendedTtl,
@@ -114,6 +114,7 @@ app.get("/config", (_req, res) => {
 });
 
 const movieRequestRuntime = initMovieRequests(app);
+const albumRequestRuntime = initAlbumRequests(app);
 
 // Legacy endpoint - keep for backward compatibility
 app.get("/i", requireJellyfin, async (req, res) => {
@@ -581,10 +582,12 @@ server.listen(port, () => {
 server.on("error", (error) => {
     console.error("Server error:", error);
     movieRequestRuntime.stop();
+    albumRequestRuntime.stop();
     process.exit(1);
 });
 
 process.on("SIGTERM", () => {
     movieRequestRuntime.stop();
+    albumRequestRuntime.stop();
     server.close();
 });

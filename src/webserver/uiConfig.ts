@@ -1,5 +1,6 @@
 /** Public UI config (no secrets). Served at GET /config for the Vite SPA. */
 
+import { buildAlbumRequestFeatureConfig } from "../request/albumFeatureConfig";
 import { buildMovieRequestFeatureConfig } from "../request/featureConfig";
 import {
     defaultTtlMs,
@@ -19,6 +20,8 @@ export interface UiConfig {
     } | null;
     /** Empty-search movie request CTA (Radarr + Discord notify). */
     movieRequestsEnabled: boolean;
+    /** Empty-search album request CTA. */
+    albumRequestsEnabled: boolean;
     /** Capability stream URL duration presets for the mint UI. */
     streamUrlDurations: StreamDurationOption[];
     streamUrlDefaultHours: number;
@@ -58,6 +61,7 @@ export function buildUiConfig(env: NodeJS.ProcessEnv = process.env): UiConfig {
         theme: parseUiTheme(env.UI_THEME),
         discord,
         movieRequestsEnabled: buildMovieRequestFeatureConfig(env).enabled,
+        albumRequestsEnabled: buildAlbumRequestFeatureConfig(env).enabled,
         streamUrlDurations,
         streamUrlDefaultHours,
         streamUrlExtendedRoleGated: extendedRoleIds(env).length > 0,

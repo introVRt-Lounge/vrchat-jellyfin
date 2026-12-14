@@ -28,6 +28,7 @@ describe("SPA client path matcher", () => {
         assert.equal(isSpaClientPath("/v/capid"), false);
         assert.equal(isSpaClientPath("/img/item"), false);
         assert.equal(isSpaClientPath("/api/movie-requests/status"), false);
+        assert.equal(isSpaClientPath("/api/album-requests/status"), false);
         assert.equal(isSpaClientPath("/config"), false);
         assert.equal(isSpaClientPath("/healthz"), false);
         assert.equal(isSpaClientPath("/assets/index.js"), false);
