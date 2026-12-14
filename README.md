@@ -10,7 +10,7 @@ a Jellyfin client designed for VRChat
 >
 > Browse Jellyfin libraries in a HeroUI web UI, pick subtitles, and mint a **capability stream URL** (`/v/<id>`) you paste into VRChat / ChilloutVR / Resonite. Artwork is proxied through this app (`/img/...`) so browsers never see Jellyfin hostnames or API keys. Optional Widgetbot event chat (env `DISCORD_GUILD_ID` + `DISCORD_CHANNEL_ID`) and a Lounge cyberpunk skin (`UI_THEME=lounge`) are configured at runtime via `GET /config`. Optional **movie requests** from the Movies library (Radarr + Discord channel webhook) — see [docs/movie-requests.md](docs/movie-requests.md).
 >
-> **Listen:** open the Listen tab, pick a music library, search albums, then **Make one stream**. The server pages the music library, joins the album tracks in disc/track order into one still-art H.264/AAC MP4, and mints the same kind of `/v/<id>` URL. VRChat video players take one pasted URL, so the album has to be one file before it goes in-world.
+> **Listen:** open the Listen tab, pick a music library, then search or pick from the 20 newest albums and **Make one stream**. The library page does not load the whole catalog. The server joins the album tracks in disc/track order into one still-art H.264/AAC MP4 and mints the same kind of `/v/<id>` URL. VRChat video players take one pasted URL, so the album has to be one file before it goes in-world.
 >
 > ### Still aspirational
 >
@@ -171,7 +171,7 @@ media.example.com {
 
 Go to the web interface (default port is 4000), select media, and copy the link. Paste the link into the vrchat client to play the media.
 
-For albums: **Listen** → music library → album → **Make one stream**. Wait until the mint sheet shows the URL (the bake has to finish). Paste that URL into the video player. Unity players need the MP4; they do not play a bare MP3 link.
+For albums: **Listen** → music library → latest 20 or search → album → **Make one stream**. Wait until the mint sheet shows the URL (the bake has to finish). Paste that URL into the video player. Unity players need the MP4; they do not play a bare MP3 link.
 
 ## Progress
 
@@ -181,7 +181,7 @@ For albums: **Listen** → music library → album → **Make one stream**. Wait
 - [x] Subtitle track selection (+ bake via encode)
 - [ ] Audio track selection
 - [x] HeroUI web interface (libraries → items → mint URL)
-- [x] Listen: search Jellyfin albums and bake one album into a single MP4 stream URL
+- [x] Listen: latest 20 albums plus search, bake one album into a single MP4 stream URL
 - [ ] Jellyfin cast API / Chromecast-style remote (aspirational)
 - [ ] Video stream generation (splash screen with instructions, etc)
 - [x] Docker / GHCR (`ghcr.io/introvrt-lounge/vrchat-jellyfin`)
