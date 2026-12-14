@@ -3,6 +3,7 @@
 import { Api, Jellyfin } from "@jellyfin/sdk";
 import { getUserViewsApi } from "@jellyfin/sdk/lib/utils/api/user-views-api";
 import { getItemsApi } from "@jellyfin/sdk/lib/utils/api/items-api";
+import { getInstantMixApi } from "@jellyfin/sdk/lib/utils/api/instant-mix-api";
 import { getSearchApi } from "@jellyfin/sdk/lib/utils/api/search-api";
 import { ItemFields } from "@jellyfin/sdk/lib/generated-client/models/item-fields";
 import { BaseItemKind } from "@jellyfin/sdk/lib/generated-client/models/base-item-kind";
@@ -30,6 +31,7 @@ import {
 import { ITEM_PAGE_SIZE, nextItemPageStart } from "./itemPages";
 import { RECENT_ALBUM_LIMIT, SEARCH_ALBUM_LIMIT } from "./albumListQuery";
 import { albumSearchTokens, mergeAlbumSearchResults } from "./albumSearch";
+import { collapseAlbumRows } from "./albumCollapse";
 
 const encodingSettings: Record<string, string> = require(resolve("./encodingSettings.js")).encodingSettings;
 
@@ -351,6 +353,7 @@ export default class JellyfinClient {
                 .filter((row): row is AlbumListItem => row != null);
 
         if (!searchTerm) {
+            const fetchLimit = Math.min(Math.max(limit * 4, limit), 80);
             const itemsResponse = await getItemsApi(this._api).getItems({
                 userId: this.userId!,
                 parentId: libraryId,
@@ -358,12 +361,12 @@ export default class JellyfinClient {
                 includeItemTypes: [BaseItemKind.MusicAlbum],
                 sortBy: [ItemSortBy.DateCreated],
                 sortOrder: [SortOrder.Descending],
-                limit,
+                limit: fetchLimit,
                 startIndex: 0,
                 fields: [ItemFields.PrimaryImageAspectRatio],
                 enableTotalRecordCount: false,
             });
-            return mapAlbums(itemsResponse.data.Items);
+            return collapseAlbumRows(mapAlbums(itemsResponse.data.Items)).slice(0, limit);
         }
 
         const tokens = albumSearchTokens(searchTerm);
@@ -414,7 +417,48 @@ export default class JellyfinClient {
             artistAlbums = mapAlbums(artistAlbumResponse.data.Items);
         }
 
-        return mergeAlbumSearchResults([artistAlbums, ...albumGroups], searchTerm, limit);
+        const merged = mergeAlbumSearchResults(
+            [artistAlbums, ...albumGroups],
+            searchTerm,
+            SEARCH_ALBUM_LIMIT,
+        );
+        return collapseAlbumRows(merged).slice(0, limit);
+    }
+
+    public async getInstantMixTracks(itemId: string, limit = 20): Promise<AlbumTrack[]> {
+        const mix = await getInstantMixApi(this._api).getInstantMixFromItem({
+            id: itemId,
+            userId: this.userId!,
+            limit,
+        });
+        return (mix.data.Items || [])
+            .map((item) => mapAlbumTrack(item))
+            .filter((row): row is AlbumTrack => row != null);
+    }
+
+    public async getAudioTrack(trackId: string): Promise<{
+        track: AlbumTrack;
+        albumId: string | null;
+        artist: string | null;
+        thumbnailUrl: string | null;
+    } | null> {
+        const response = await getItemsApi(this._api).getItems({
+            userId: this.userId!,
+            ids: [trackId],
+            fields: [ItemFields.PrimaryImageAspectRatio],
+        });
+        const item = response.data.Items?.[0];
+        if (!item || item.Type !== "Audio" || !item.Id) return null;
+        const track = mapAlbumTrack(item);
+        if (!track) return null;
+        const albumId = item.AlbumId || item.ParentId || null;
+        const thumbId = albumId || item.Id;
+        return {
+            track,
+            albumId,
+            artist: (item.AlbumArtist || item.Artists?.[0] || null) as string | null,
+            thumbnailUrl: this.getImageUrl(thumbId, "Primary", item.ImageTags),
+        };
     }
 
     public async getAlbumDetails(albumId: string): Promise<{

@@ -30,6 +30,8 @@ function AlbumPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [mintOpen, setMintOpen] = useState(false);
+  const [mixOpen, setMixOpen] = useState(false);
+  const [trackMint, setTrackMint] = useState<{ itemId: string; name: string } | null>(null);
 
   useEffect(() => {
     if (!albumId) return;
@@ -109,9 +111,14 @@ function AlbumPage() {
               .filter(Boolean)
               .join(' · ')}
           </p>
-          <Button color="primary" onPress={() => setMintOpen(true)}>
-            Make one stream
-          </Button>
+          <div className="flex flex-wrap gap-3">
+            <Button color="primary" onPress={() => setMintOpen(true)}>
+              Make one stream
+            </Button>
+            <Button variant="bordered" onPress={() => setMixOpen(true)}>
+              Instant Mix radio
+            </Button>
+          </div>
         </div>
       </div>
 
@@ -119,12 +126,23 @@ function AlbumPage() {
         <CardBody>
           <ol className="divide-y divide-gray-700">
             {tracks.map((track, i) => (
-              <li key={track.itemId} className="py-2 flex justify-between gap-4 text-sm">
+              <li key={track.itemId} className="py-2 flex justify-between gap-4 text-sm items-center">
                 <span>
                   {discs.size > 1 && track.disc ? `${track.disc}.` : ''}
                   {track.index ?? i + 1}. {track.name || 'Untitled'}
                 </span>
-                <span className="text-gray-400">{formatRuntime(track.runtimeTicks)}</span>
+                <span className="flex items-center gap-3 shrink-0">
+                  <span className="text-gray-400">{formatRuntime(track.runtimeTicks)}</span>
+                  <Button
+                    size="sm"
+                    variant="light"
+                    onPress={() =>
+                      setTrackMint({ itemId: track.itemId, name: track.name || 'Untitled' })
+                    }
+                  >
+                    Bake track
+                  </Button>
+                </span>
               </li>
             ))}
           </ol>
@@ -137,6 +155,24 @@ function AlbumPage() {
         albumId={album.itemId}
         albumName={album.name || 'Untitled album'}
         trackCount={tracks.length}
+      />
+      <AlbumMintModal
+        isOpen={mixOpen}
+        onClose={() => setMixOpen(false)}
+        albumId={album.itemId}
+        albumName={`${album.name || 'Untitled album'} Instant Mix`}
+        trackCount={20}
+        streamPath={`/albums/${album.itemId}/mix`}
+        heading="Instant Mix radio"
+      />
+      <AlbumMintModal
+        isOpen={Boolean(trackMint)}
+        onClose={() => setTrackMint(null)}
+        albumId={trackMint?.itemId || ''}
+        albumName={trackMint?.name || 'Track'}
+        trackCount={1}
+        streamPath={trackMint ? `/tracks/${trackMint.itemId}/stream` : undefined}
+        heading="Bake this track"
       />
     </div>
   );

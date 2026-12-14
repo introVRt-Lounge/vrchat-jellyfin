@@ -1,5 +1,6 @@
 /**
- * Download album tracks + cover from Jellyfin, bake one MP4, mint a file-backed capability.
+ * Download album, track, or Instant Mix audio + a still cover, bake one MP4,
+ * mint a file-backed capability.
  */
 
 import { createWriteStream } from "fs";
@@ -11,6 +12,7 @@ import { client } from "../jellyfin";
 import ProxyManager from "../jellyfin/proxy/proxyManager";
 import { bakeAlbumMp4, writeFallbackCover } from "./albumBake";
 import type { AudioJobRecord, AudioJobResult } from "./audioJobs";
+import type { AlbumTrack } from "../jellyfin/albumCatalog";
 
 export function audioBakeDir(): string {
     const store = process.env.PROXY_STORE_PATH || "./data/proxies.json";
@@ -32,14 +34,35 @@ async function downloadToFile(url: string, dest: string): Promise<void> {
     await pipeline(response.body, createWriteStream(dest));
 }
 
+async function resolveBakeSource(bakeKey: string): Promise<{
+    coverItemId: string;
+    tracks: AlbumTrack[];
+}> {
+    if (bakeKey.startsWith("mix:")) {
+        const albumId = bakeKey.slice(4);
+        const album = await client.getAlbumDetails(albumId);
+        if (!album) throw new Error("Album not found");
+        const tracks = await client.getInstantMixTracks(albumId, 20);
+        if (!tracks.length) throw new Error("Instant Mix returned no tracks");
+        return { coverItemId: albumId, tracks };
+    }
+
+    const album = await client.getAlbumDetails(bakeKey);
+    if (album) {
+        if (!album.tracks.length) throw new Error("Album has no tracks");
+        return { coverItemId: bakeKey, tracks: album.tracks };
+    }
+
+    const audio = await client.getAudioTrack(bakeKey);
+    if (!audio) throw new Error("Track not found");
+    return {
+        coverItemId: audio.albumId || bakeKey,
+        tracks: [audio.track],
+    };
+}
+
 export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResult> {
-    const album = await client.getAlbumDetails(job.albumId);
-    if (!album) {
-        throw new Error("Album not found");
-    }
-    if (!album.tracks.length) {
-        throw new Error("Album has no tracks");
-    }
+    const source = await resolveBakeSource(job.albumId);
 
     const bakeRoot = audioBakeDir();
     const workDir = path.join(bakeRoot, job.jobId);
@@ -47,7 +70,10 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
 
     try {
         const coverPath = path.join(workDir, "cover.jpg");
-        const image = await client.getItemImage(job.albumId, "Primary", { maxWidth: 720, maxHeight: 720 });
+        const image = await client.getItemImage(source.coverItemId, "Primary", {
+            maxWidth: 720,
+            maxHeight: 720,
+        });
         if (image.ok && image.body) {
             await pipeline(image.body, createWriteStream(coverPath));
         } else {
@@ -55,8 +81,8 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
         }
 
         const trackPaths: string[] = [];
-        for (let i = 0; i < album.tracks.length; i++) {
-            const track = album.tracks[i];
+        for (let i = 0; i < source.tracks.length; i++) {
+            const track = source.tracks[i];
             const dest = path.join(workDir, `track-${String(i + 1).padStart(3, "0")}`);
             await downloadToFile(client.buildStaticAudioUrl(track.itemId), dest);
             trackPaths.push(dest);

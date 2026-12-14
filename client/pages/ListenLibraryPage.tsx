@@ -12,6 +12,7 @@ interface AlbumItem {
   year: number | null;
   runtimeTicks: number | null;
   thumbnailUrl: string | null;
+  copyCount?: number;
 }
 
 function ListenLibraryPage() {
@@ -187,7 +188,12 @@ function ListenLibraryPage() {
                   {album.name || 'Unnamed'}
                 </h3>
                 <p className="text-xs text-gray-400 mt-1 line-clamp-1">
-                  {[album.artist, album.year, formatRuntime(album.runtimeTicks)]
+                  {[
+                    album.artist,
+                    album.year,
+                    formatRuntime(album.runtimeTicks),
+                    album.copyCount && album.copyCount > 1 ? `${album.copyCount} copies` : null,
+                  ]
                     .filter(Boolean)
                     .join(' · ')}
                 </p>
