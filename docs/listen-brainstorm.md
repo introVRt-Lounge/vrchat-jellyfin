@@ -33,7 +33,7 @@ flowchart LR
 - Ken Burns cover, lyrics as burned-in karaoke, or a second lyric surface for people who want to sing.
 - Prefer a complete copy when an older rip is short.
 - Recently played, resume-from-track, remint after the capability URL expires.
-- Artist, genre, decade, and late-night radio. Album radio starts with the seed album, then fills from ListenBrainz similar artists that exist in the local library. Jellyfin Instant Mix is a random draw from the album's genre tags, which is too broad for radio.
+- Artist, genre, decade, and late-night radio. A mix is a radio neighborhood. Album or artist radio uses ListenBrainz similar artists and a cap on tracks from any one artist. Genre radio uses the ListenBrainz tag seed (`GET /1/lb-radio/tags`). The seed album or genre can start the mix, and tracks from any one artist stay capped the way ListenBrainz radio caps recordings per artist. Jellyfin Instant Mix is a random draw from the album's genre tags, which is too broad for radio. Listen can start a mix from a chosen genre as well as from an album.
 - Duplicate-aware search: one Enigma MCMXC card with copy count, track count, and year.
 - Music videos already in the library as a Listen sibling of Watch.
 - Audiobooks, DJ mixes, and live tapes that already live in the music library, treated as long-form albums.
@@ -73,7 +73,7 @@ Live two-deck mixing inside one pasted URL does not work. The player is one stre
 
 Two layers:
 
-- Burned into the MP4: spectrum, showcqt, waveform, cover-reactive particles. Every Unity player sees it. Keep 720p for Quest.
+- Burned into the MP4: each concatenated track shows that track's album art at the track boundary, then later spectrum, showcqt, waveform, or cover-reactive particles. Every Unity player sees it. Keep 720p for Quest. A mix bake changes the still when the concatenated track changes.
 - In-world AudioLink: AVPro speaker into AudioLink, shaders on the room and on avatars, VR Stage Lighting, ProTV adapters. Unity player plus a 2D source is the simpler AudioLink path. 3D wants AVPro.
 
 Burned-in visualizer for paste-anywhere. AudioLink for a Listen world we actually decorate.
@@ -107,13 +107,13 @@ Each path is a pickable direction. Mix them. Sequence still matters: Desk first 
 
 | Path | What it ships | Depends on | Kill criterion |
 |------|---------------|------------|----------------|
-| **Desk** | Collapse duplicate albums, bake a single track, Instant Mix radio, remint, duplicate-aware search | Shipped Listen | If people still cannot find a complete album in two searches, Desk is unfinished |
+| **Desk** | Collapse duplicate albums, bake a single track, album and genre radio, remint, duplicate-aware search | Shipped Listen | If people still cannot find a complete album in two searches, Desk is unfinished |
 | **Want** | Empty search opens Lidarr lookup, queue, Discord ready ping, optional auto-bake | Desk search, Lidarr API | Request-to-paste measured in hours with no ETA |
 | **YouTube paste** | Search copies an official watch URL and tells the room to use AVPro | AVPro worlds | Nobody uses it because lounge worlds are Unity-only |
 | **YouTube acquire** | yt-dlp-style acquire into the library, then the same bake and paste URL | Desk bake | Acquire is flaky, wrong video, or slower than Lidarr for titles we can actually get on disk |
 | **Signal** | Spotify or MusicBrainz title maps to have / request / YouTube acquire, never Spotify playback | Want or YouTube acquire | Mapping misses more often than Lidarr lookup by hand |
-| **Sets** | Pre-baked mixes, nightly latest-20 radio, Discord request line | Desk bake | Mix bake slower than just pasting the album |
-| **Visual bake** | Spectrum or waveform burned into the MP4 | Desk bake | Quest playback stutters or people mute the picture anyway |
+| **Sets** | Pre-baked mixes, genre radio, nightly latest-20 radio, Discord request line | Desk bake | Mix bake slower than just pasting the album |
+| **Visual bake** | Per-track cover in a concatenated mix, then spectrum or waveform burned into the MP4 | Desk bake | Quest playback stutters or people mute the picture anyway |
 | **Lounge ops** | Discord now-playing, group queue, explicit/hour filters | Desk mint | Discord noise with no extra pastes |
 | **Listen world** | AudioLink club, record-shop walls, OSC mint from VR | Desk URLs, a world project | World never ships, paste desk still does the real work |
 | **Live decks** | Two AVPro players, Udon mixer, five-second load scheduler | Listen world | Sync and late-join failures in a real instance |
@@ -123,13 +123,13 @@ Each path is a pickable direction. Mix them. Sequence still matters: Desk first 
 ```mermaid
 flowchart TD
   now["Shipped Listen: latest 20, search, album bake"]
-  desk["Desk: clones, track bake, Instant Mix, remint"]
+  desk["Desk: clones, track bake, album and genre radio, remint"]
   want["Want: Lidarr request desk"]
   yt["YouTube paste: AVPro watch URL"]
   acquire["YouTube acquire: yt-dlp style into the library"]
   signal["Signal: Spotify or MusicBrainz to have, request, or acquire"]
-  sets["Sets: prebaked mixes and nightly radio"]
-  visual["Visual bake: spectrum in the MP4"]
+  sets["Sets: prebaked mixes, genre radio, nightly radio"]
+  visual["Visual bake: per-track cover, then spectrum"]
   ops["Lounge ops: Discord, queue, filters"]
   world["Listen world: AudioLink, OSC, record shop"]
   decks["Live decks: two AVPro players"]
