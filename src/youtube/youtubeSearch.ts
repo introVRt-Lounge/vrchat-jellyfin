@@ -6,6 +6,11 @@ function ytdlpBin(env: NodeJS.ProcessEnv = process.env): string {
     return (env.YTDLP_PATH || "yt-dlp").trim() || "yt-dlp";
 }
 
+/** Prod image has Node, not Deno. Node is off unless named explicitly. */
+export function ytdlpJsRuntimeArgs(): string[] {
+    return ["--js-runtimes", "node"];
+}
+
 function runJson(bin: string, args: string[], timeoutMs = 20000): Promise<unknown> {
     return new Promise((resolve, reject) => {
         const child = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"] });
@@ -78,6 +83,7 @@ async function searchWithApi(query: string, key: string, limit: number): Promise
 
 async function searchWithYtdlp(query: string, limit: number): Promise<YoutubePublicHit[]> {
     const data = (await runJson(ytdlpBin(), [
+        ...ytdlpJsRuntimeArgs(),
         "--flat-playlist",
         "--dump-single-json",
         "--no-warnings",

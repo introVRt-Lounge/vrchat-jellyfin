@@ -2,6 +2,7 @@ import { spawn } from "child_process";
 import fs from "fs";
 import path from "path";
 import { parseYoutubeWatchUrl } from "./youtubePaste";
+import { ytdlpJsRuntimeArgs } from "./youtubeSearch";
 
 export interface YoutubeAcquireJob {
     id: string;
@@ -44,6 +45,7 @@ async function runAcquire(job: YoutubeAcquireJob, dest: string): Promise<void> {
         const child = spawn(
             ytdlpBin(),
             [
+                ...ytdlpJsRuntimeArgs(),
                 "--no-playlist",
                 "--extract-audio",
                 "--audio-format",

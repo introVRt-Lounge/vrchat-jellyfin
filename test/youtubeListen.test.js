@@ -7,6 +7,7 @@ const {
     youtubeAcquireEnabled,
     youtubePasteEnabled,
 } = require("../dist/youtube/youtubePaste");
+const { ytdlpJsRuntimeArgs } = require("../dist/youtube/youtubeSearch");
 
 describe("youtube paste helpers", () => {
     it("accepts watch, youtu.be, and shorts URLs and returns a canonical watch URL", () => {
@@ -50,5 +51,9 @@ describe("youtube paste helpers", () => {
             youtubeAcquireEnabled({ YOUTUBE_ACQUIRE_DIR: "/data/youtube-inbox", YOUTUBE_ACQUIRE: "0" }),
             false,
         );
+    });
+
+    it("asks the acquire binary to use Node as the JavaScript runtime", () => {
+        assert.deepEqual(ytdlpJsRuntimeArgs(), ["--js-runtimes", "node"]);
     });
 });
