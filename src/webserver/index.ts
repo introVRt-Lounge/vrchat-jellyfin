@@ -35,7 +35,7 @@ import {
     startAudioJob,
 } from "../audio/audioJobs";
 import { runAlbumBakeJob, audioBakeDir } from "../audio/albumStream";
-import { mixBakeKey } from "../audio/listenMix";
+import { mixBakeKey, normalizeMixCount, normalizeMixSeed } from "../audio/listenMix";
 import { buildAlbumListenMix } from "../audio/listenMixBuild";
 import { bakedAudioFilePath, isBakedAudioProxy, isSafeBakedPath } from "../audio/bakedStream";
 import { parseAlbumListQuery } from "../jellyfin/albumListQuery";
@@ -270,10 +270,16 @@ app.post("/albums/:albumId/stream", requireJellyfin, async (req, res) => {
     reuseOrStartBake(res, albumId, ttlMs, "Album");
 });
 
+function mixRequestSeed(value: unknown): string {
+    return normalizeMixSeed(value) || `mix${Date.now().toString(36)}`;
+}
+
 app.get("/albums/:albumId/mix", requireJellyfin, async (req, res) => {
     try {
-        const tracks = await buildAlbumListenMix(req.params.albumId);
-        res.json({ albumId: req.params.albumId, tracks });
+        const seed = mixRequestSeed(req.query.seed);
+        const count = normalizeMixCount(req.query.count);
+        const mix = await buildAlbumListenMix(req.params.albumId, { seed, count });
+        res.json({ albumId: req.params.albumId, ...mix });
     } catch (error) {
         const message = error instanceof Error ? error.message : "Failed to build mix";
         const status = message === "Album not found" ? 404 : 500;
@@ -291,7 +297,13 @@ app.post("/albums/:albumId/mix", requireJellyfin, async (req, res) => {
         res.status(404).json({ error: "Album not found" });
         return;
     }
-    reuseOrStartBake(res, mixBakeKey(albumId), ttlMs, "Instant Mix");
+    const seed = normalizeMixSeed(req.body?.seed);
+    if (!seed) {
+        res.status(400).json({ error: "Mix seed required" });
+        return;
+    }
+    const count = normalizeMixCount(req.body?.count);
+    reuseOrStartBake(res, mixBakeKey(albumId, seed, count), ttlMs, "Instant Mix");
 });
 
 app.post("/tracks/:trackId/stream", requireJellyfin, async (req, res) => {

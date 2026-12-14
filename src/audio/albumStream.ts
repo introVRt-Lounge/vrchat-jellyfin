@@ -12,7 +12,7 @@ import { client } from "../jellyfin";
 import ProxyManager from "../jellyfin/proxy/proxyManager";
 import { bakeAlbumMp4, normalizeTrackAudio, probeTrackSilence, writeFallbackCover } from "./albumBake";
 import { setAudioJobTracks, type AudioJobRecord, type AudioJobResult } from "./audioJobs";
-import { isMostlySilent, type MixTrack } from "./listenMix";
+import { isMostlySilent, parseMixBakeKey, type MixTrack } from "./listenMix";
 import { buildAlbumListenMix } from "./listenMixBuild";
 import type { AlbumTrack } from "../jellyfin/albumCatalog";
 
@@ -49,10 +49,13 @@ async function resolveBakeSource(bakeKey: string): Promise<{
     coverItemId: string;
     tracks: MixTrack[];
 }> {
+    const mix = parseMixBakeKey(bakeKey);
+    if (mix) {
+        const built = await buildAlbumListenMix(mix.albumId, { seed: mix.seed, count: mix.count });
+        return { coverItemId: mix.albumId, tracks: built.tracks };
+    }
     if (bakeKey.startsWith("mix2:")) {
-        const albumId = bakeKey.slice(5);
-        const tracks = await buildAlbumListenMix(albumId);
-        return { coverItemId: albumId, tracks };
+        throw new Error("This mix bake expired. Open Instant Mix again.");
     }
 
     const album = await client.getAlbumDetails(bakeKey);

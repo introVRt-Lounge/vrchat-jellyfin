@@ -10,6 +10,10 @@ const {
     isMostlySilent,
     fetchSimilarArtists,
     setSimilarArtistTransportForTests,
+    MIX_BATCH,
+    MIX_MAX,
+    shuffleTracks,
+    selectMixWindow,
 } = require("../dist/audio/listenMix");
 
 describe("ListenBrainz mix", () => {
@@ -60,8 +64,48 @@ describe("ListenBrainz mix", () => {
         assert.equal(artistNameMatches("Air", "Air Supply"), false);
     });
 
-    it("versions the bake key so the old genre-random mix is not reminted", () => {
-        assert.equal(mixBakeKey("d7cc9e39055d1041610a803bb69af0c4"), "mix2:d7cc9e39055d1041610a803bb69af0c4");
+    it("versions the bake key so a shuffled extension is not the old 20-track bake", () => {
+        assert.equal(
+            mixBakeKey("d7cc9e39055d1041610a803bb69af0c4", "seed-a", 40),
+            "mix3:d7cc9e39055d1041610a803bb69af0c4:seed-a:40",
+        );
+        assert.notEqual(
+            mixBakeKey("d7cc9e39055d1041610a803bb69af0c4", "seed-a", 20),
+            mixBakeKey("d7cc9e39055d1041610a803bb69af0c4", "seed-a", 40),
+        );
+    });
+
+    it("shuffles a mix with a stable seed and keeps the first 20 when extending", () => {
+        const tracks = Array.from({ length: 45 }, (_, index) => ({
+            itemId: `t${index}`,
+            name: `Track ${index}`,
+            artist: "Enigma",
+        }));
+        const first = selectMixWindow(tracks, "radio-seed", MIX_BATCH);
+        const again = selectMixWindow(tracks, "radio-seed", MIX_BATCH);
+        const extended = selectMixWindow(tracks, "radio-seed", MIX_BATCH * 2);
+        const firstIds = new Set(tracks.slice(0, 20).map((track) => track.itemId));
+        assert.equal(MIX_BATCH, 20);
+        assert.equal(MIX_MAX, 100);
+        assert.equal(first.length, 20);
+        assert.deepEqual(
+            first.map((track) => track.itemId),
+            again.map((track) => track.itemId),
+        );
+        assert.notDeepEqual(
+            first.map((track) => track.itemId),
+            tracks.slice(0, 20).map((track) => track.itemId),
+        );
+        assert.deepEqual(
+            [...first.map((track) => track.itemId)].sort(),
+            [...firstIds].sort(),
+        );
+        assert.deepEqual(
+            extended.slice(0, 20).map((track) => track.itemId),
+            first.map((track) => track.itemId),
+        );
+        assert.equal(extended.length, 40);
+        assert.equal(selectMixWindow(tracks, "radio-seed", 500).length, 45);
     });
 
     it("rejects a track whose ffmpeg silencedetect covers the recording", () => {
