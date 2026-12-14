@@ -17,6 +17,15 @@ import {
 import { mapItemToListItem, mapSearchHintToListItem } from "./listItems";
 import { filterSeasonItems } from "./browseNav";
 import { resolveJellyfinDeviceId } from "./deviceId";
+import {
+    mapAlbumItem,
+    mapAlbumTrack,
+    sortAlbumTracks,
+    totalRuntimeTicks,
+    type AlbumListItem,
+    type AlbumTrack,
+} from "./albumCatalog";
+import { ITEM_PAGE_SIZE, nextItemPageStart } from "./itemPages";
 
 const encodingSettings: Record<string, string> = require(resolve("./encodingSettings.js")).encodingSettings;
 
@@ -163,6 +172,14 @@ export default class JellyfinClient {
         if (mediaSourceId) {
             url.searchParams.set("MediaSourceId", mediaSourceId);
         }
+        return url.toString();
+    }
+
+    /** Original audio file for album bake (no Jellyfin transcode). */
+    public buildStaticAudioUrl(itemId: string): string {
+        const url = new URL(`${this.serverUrl}/Audio/${itemId}/stream`);
+        url.searchParams.set("api_key", this.apiKey);
+        url.searchParams.set("static", "true");
         return url.toString();
     }
 
@@ -313,6 +330,92 @@ export default class JellyfinClient {
         const item = itemResponse.data.Items?.[0];
         if (!item) return null;
         return mapItemToListItem(item, this.getImageUrl.bind(this), { includeSubtitles: true });
+    }
+
+    public async getMusicAlbums(libraryId: string, limit: number = 100000, offset: number = 0) {
+        const imageUrl = this.getImageUrl.bind(this);
+        const albums: AlbumListItem[] = [];
+        let startIndex = offset;
+        while (albums.length < limit) {
+            const pageSize = Math.min(ITEM_PAGE_SIZE, limit - albums.length);
+            const itemsResponse = await getItemsApi(this._api).getItems({
+                userId: this.userId!,
+                parentId: libraryId,
+                recursive: true,
+                includeItemTypes: [BaseItemKind.MusicAlbum],
+                limit: pageSize,
+                startIndex,
+                fields: [ItemFields.PrimaryImageAspectRatio],
+                enableTotalRecordCount: true,
+            });
+            const items = itemsResponse.data.Items || [];
+            for (const item of items) {
+                const row = mapAlbumItem(item, imageUrl);
+                if (row) albums.push(row);
+            }
+            const next = nextItemPageStart(
+                startIndex,
+                items.length,
+                pageSize,
+                itemsResponse.data.TotalRecordCount,
+            );
+            if (next == null) break;
+            startIndex = next;
+        }
+        return albums;
+    }
+
+    public async getAlbumDetails(albumId: string): Promise<{
+        album: AlbumListItem;
+        tracks: AlbumTrack[];
+        runtimeTicks: number;
+    } | null> {
+        const albumResponse = await getItemsApi(this._api).getItems({
+            userId: this.userId!,
+            ids: [albumId],
+            fields: [ItemFields.PrimaryImageAspectRatio],
+        });
+        const albumItem = albumResponse.data.Items?.[0];
+        if (!albumItem || albumItem.Type !== "MusicAlbum") {
+            return null;
+        }
+        const album = mapAlbumItem(albumItem, this.getImageUrl.bind(this));
+        if (!album) return null;
+
+        const rawTracks = [];
+        let startIndex = 0;
+        while (true) {
+            const tracksResponse = await getItemsApi(this._api).getItems({
+                userId: this.userId!,
+                parentId: albumId,
+                recursive: true,
+                includeItemTypes: [BaseItemKind.Audio],
+                limit: ITEM_PAGE_SIZE,
+                startIndex,
+                fields: [ItemFields.PrimaryImageAspectRatio],
+                enableTotalRecordCount: true,
+            });
+            const items = tracksResponse.data.Items || [];
+            rawTracks.push(...items);
+            const next = nextItemPageStart(
+                startIndex,
+                items.length,
+                ITEM_PAGE_SIZE,
+                tracksResponse.data.TotalRecordCount,
+            );
+            if (next == null) break;
+            startIndex = next;
+        }
+        const tracks = sortAlbumTracks(
+            rawTracks
+                .map((item) => mapAlbumTrack(item))
+                .filter((row): row is AlbumTrack => row != null),
+        );
+        return {
+            album,
+            tracks,
+            runtimeTicks: album.runtimeTicks ?? totalRuntimeTicks(tracks),
+        };
     }
 
     /**

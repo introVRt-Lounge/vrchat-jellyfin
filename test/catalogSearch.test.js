@@ -34,4 +34,16 @@ describe("filterCatalogByQuery", () => {
         const rows = filterCatalogByQuery(catalog, "", 2);
         assert.equal(rows.length, 2);
     });
+
+    it("matches album artist when the name does not contain the query", () => {
+        const albums = [
+            { itemId: "a1", name: "Night Drive", artist: "The Band" },
+            { itemId: "a2", name: "Daylight", artist: "Other" },
+        ];
+        const rows = filterCatalogByQuery(albums, "band");
+        assert.deepEqual(
+            rows.map((r) => r.itemId),
+            ["a1"],
+        );
+    });
 });

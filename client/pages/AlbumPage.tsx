@@ -1,0 +1,145 @@
+import React, { useEffect, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { Button, Card, CardBody } from '@heroui/react';
+import AlbumMintModal from '../components/AlbumMintModal';
+import { formatRuntime } from '../formatRuntime';
+
+type AlbumDetails = {
+  album: {
+    itemId: string;
+    name: string | null;
+    artist: string | null;
+    year: number | null;
+    runtimeTicks: number | null;
+    thumbnailUrl: string | null;
+  };
+  tracks: Array<{
+    itemId: string;
+    name: string | null;
+    index: number | null;
+    disc: number | null;
+    runtimeTicks: number | null;
+  }>;
+  runtimeTicks: number;
+};
+
+function AlbumPage() {
+  const { albumId } = useParams();
+  const navigate = useNavigate();
+  const [details, setDetails] = useState<AlbumDetails | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [mintOpen, setMintOpen] = useState(false);
+
+  useEffect(() => {
+    if (!albumId) return;
+    let cancelled = false;
+    const load = async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        const response = await fetch(`/albums/${albumId}`);
+        if (response.status === 404) {
+          throw new Error('Album not found');
+        }
+        if (!response.ok) {
+          throw new Error(`Failed to load album: ${response.status}`);
+        }
+        const data: AlbumDetails = await response.json();
+        if (!cancelled) setDetails(data);
+      } catch (err) {
+        console.error('Album page failed:', err);
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Failed to load album');
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, [albumId]);
+
+  if (loading) {
+    return (
+      <div className="p-4 sm:p-8 max-w-3xl mx-auto">
+        <p className="text-gray-400">Loading album…</p>
+      </div>
+    );
+  }
+
+  if (error || !details) {
+    return (
+      <div className="p-4 sm:p-8 max-w-3xl mx-auto">
+        <Button variant="ghost" className="mb-4" onPress={() => navigate('/listen')}>
+          ← Listen
+        </Button>
+        <p className="text-red-400" role="alert">
+          {error || 'Album not found'}
+        </p>
+      </div>
+    );
+  }
+
+  const { album, tracks } = details;
+  const discs = new Set(tracks.map((t) => t.disc || 1));
+
+  return (
+    <div className="p-4 sm:p-8 max-w-3xl mx-auto">
+      <Button variant="ghost" className="mb-4" onPress={() => navigate(-1)}>
+        ← Back
+      </Button>
+      <div className="flex flex-col sm:flex-row gap-6 mb-8">
+        <div className="w-40 h-40 shrink-0 rounded-lg overflow-hidden bg-gray-800">
+          {album.thumbnailUrl ? (
+            <img src={album.thumbnailUrl} alt="" className="w-full h-full object-cover" />
+          ) : (
+            <div className="w-full h-full flex items-center justify-center text-gray-500 text-sm">
+              No artwork
+            </div>
+          )}
+        </div>
+        <div>
+          <p className="lounge-eyebrow mb-2">Listen</p>
+          <h1 className="text-2xl sm:text-3xl font-bold mb-2">{album.name || 'Untitled album'}</h1>
+          <p className="text-gray-300 mb-4">
+            {[album.artist, album.year, formatRuntime(details.runtimeTicks), `${tracks.length} tracks`]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
+          <Button color="primary" onPress={() => setMintOpen(true)}>
+            Make one stream
+          </Button>
+        </div>
+      </div>
+
+      <Card className="bg-gray-800">
+        <CardBody>
+          <ol className="divide-y divide-gray-700">
+            {tracks.map((track, i) => (
+              <li key={track.itemId} className="py-2 flex justify-between gap-4 text-sm">
+                <span>
+                  {discs.size > 1 && track.disc ? `${track.disc}.` : ''}
+                  {track.index ?? i + 1}. {track.name || 'Untitled'}
+                </span>
+                <span className="text-gray-400">{formatRuntime(track.runtimeTicks)}</span>
+              </li>
+            ))}
+          </ol>
+        </CardBody>
+      </Card>
+
+      <AlbumMintModal
+        isOpen={mintOpen}
+        onClose={() => setMintOpen(false)}
+        albumId={album.itemId}
+        albumName={album.name || 'Untitled album'}
+        trackCount={tracks.length}
+      />
+    </div>
+  );
+}
+
+export default AlbumPage;

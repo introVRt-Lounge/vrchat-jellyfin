@@ -12,6 +12,7 @@ export type ItemDeeplinkAction =
     | { action: "mint"; itemId: string; itemName: string }
     | { action: "show"; showId: string }
     | { action: "season"; seasonId: string }
+    | { action: "album"; albumId: string }
     | { action: "unsupported"; type: string };
 
 export function resolveItemDeeplink(details: ItemDeeplinkDetails): ItemDeeplinkAction {
@@ -28,6 +29,8 @@ export function resolveItemDeeplink(details: ItemDeeplinkDetails): ItemDeeplinkA
             return { action: "show", showId: itemId };
         case "Season":
             return { action: "season", seasonId: itemId };
+        case "MusicAlbum":
+            return { action: "album", albumId: itemId };
         default:
             return { action: "unsupported", type };
     }

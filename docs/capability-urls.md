@@ -2,6 +2,8 @@
 
 Public `/v/:id` links are **capability URLs** (W3C TAG finding): possession of the URL is authorization to stream that item until expiry. They compensate for Cloudflare Access Bypass+Everyone on `/v/*` (required for VRChat bare HTTPS GET).
 
+Album Listen mints use the same `/v/:id` path. Those records point at a baked still-art MP4 on the data volume (`audio-bakes/`). After the URL TTL the file is deleted with the capability. Remint from the album page.
+
 ## Auth lifecycle
 
 | Layer | What | Lifetime | After expiry |

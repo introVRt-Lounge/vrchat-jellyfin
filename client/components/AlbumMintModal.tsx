@@ -1,0 +1,186 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Modal,
+  ModalContent,
+  ModalHeader,
+  ModalBody,
+  ModalFooter,
+  Button,
+  Select,
+  SelectItem,
+} from '@heroui/react';
+import { fetchUiConfig, type StreamDurationOption } from '../uiConfig';
+
+interface AlbumMintModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  albumId: string;
+  albumName: string;
+  trackCount: number;
+}
+
+function AlbumMintModal({
+  isOpen,
+  onClose,
+  albumId,
+  albumName,
+  trackCount,
+}: AlbumMintModalProps) {
+  const [generatedUrl, setGeneratedUrl] = useState('');
+  const [expiresAt, setExpiresAt] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [progress, setProgress] = useState<string | null>(null);
+  const [durations, setDurations] = useState<StreamDurationOption[]>([
+    { id: '24h', label: '24 hours', hours: 24, extended: false },
+  ]);
+  const [ttlHours, setTtlHours] = useState(24);
+  const [extendedGated, setExtendedGated] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setGeneratedUrl('');
+    setExpiresAt(null);
+    setError(null);
+    setCopied(false);
+    setProgress(null);
+    let cancelled = false;
+    fetchUiConfig().then((cfg) => {
+      if (cancelled) return;
+      setDurations(cfg.streamUrlDurations);
+      setTtlHours(cfg.streamUrlDefaultHours);
+      setExtendedGated(cfg.streamUrlExtendedRoleGated);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, albumId]);
+
+  const handleBake = async () => {
+    setLoading(true);
+    setError(null);
+    setProgress('Starting album bake…');
+    try {
+      const response = await fetch(`/albums/${albumId}/stream`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ttlHours }),
+      });
+      let data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!response.ok && response.status !== 202) {
+        throw new Error(
+          (typeof data.error === 'string' && data.error) ||
+            `Album bake failed: ${response.status}`,
+        );
+      }
+      const statusUrl =
+        typeof data.statusUrl === 'string'
+          ? data.statusUrl
+          : `/albums/jobs/${String(data.jobId || '')}`;
+      const deadline = Date.now() + 60 * 60 * 1000;
+      while (Date.now() < deadline) {
+        const status = typeof data.status === 'string' ? data.status : '';
+        if (status === 'ready' && typeof data.proxyId === 'string') break;
+        if (status === 'failed') {
+          throw new Error(
+            (typeof data.error === 'string' && data.error) || 'Album bake failed',
+          );
+        }
+        setProgress(
+          status === 'baking'
+            ? 'Joining tracks into one MP4… wait until this says Ready before pasting.'
+            : 'Queued…',
+        );
+        await new Promise((r) => setTimeout(r, 1500));
+        const poll = await fetch(statusUrl);
+        data = (await poll.json().catch(() => ({}))) as Record<string, unknown>;
+        if (!poll.ok) {
+          throw new Error(
+            (typeof data.error === 'string' && data.error) ||
+              `Album bake status failed: ${poll.status}`,
+          );
+        }
+      }
+      if (data.status !== 'ready' || typeof data.proxyId !== 'string') {
+        throw new Error('Album bake timed out');
+      }
+      const url = `${window.location.origin}/v/${data.proxyId}`;
+      setGeneratedUrl(url);
+      setExpiresAt(typeof data.expiresAt === 'string' ? data.expiresAt : null);
+      setProgress(null);
+      if (navigator.clipboard) {
+        await navigator.clipboard.writeText(url);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 3000);
+      }
+    } catch (err) {
+      console.error('Album mint failed:', err);
+      setProgress(null);
+      setError(err instanceof Error ? err.message : 'Album bake failed');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Modal isOpen={isOpen} onClose={onClose} size="lg">
+      <ModalContent>
+        <ModalHeader>Make one stream</ModalHeader>
+        <ModalBody>
+          <p className="text-gray-300">
+            {albumName} · {trackCount} {trackCount === 1 ? 'track' : 'tracks'} joined in album
+            order. The headset gets one MP4 URL, the same paste flow as movies.
+          </p>
+          <Select
+            label="URL lifetime"
+            selectedKeys={new Set([String(ttlHours)])}
+            onSelectionChange={(keys) => {
+              const first = Array.from(keys)[0];
+              const hours = Number(first);
+              if (Number.isFinite(hours)) setTtlHours(hours);
+            }}
+          >
+            {durations.map((opt) => (
+              <SelectItem key={String(opt.hours)} textValue={opt.label}>
+                {opt.label}
+                {opt.extended && extendedGated ? ' (admin)' : ''}
+              </SelectItem>
+            ))}
+          </Select>
+          {progress && <p className="text-sm text-blue-300">{progress}</p>}
+          {error && (
+            <p className="text-sm text-red-400" role="alert">
+              {error}
+            </p>
+          )}
+          {generatedUrl && (
+            <div>
+              <p className="text-sm text-gray-400 mb-1">Paste into the VRChat video player</p>
+              <input
+                className="w-full rounded bg-gray-900 px-3 py-2 text-sm"
+                readOnly
+                value={generatedUrl}
+                aria-label="Album stream URL"
+              />
+              {expiresAt && (
+                <p className="text-xs text-gray-500 mt-1">Expires {expiresAt}</p>
+              )}
+              {copied && <p className="text-xs text-green-400 mt-1">Copied</p>}
+            </div>
+          )}
+        </ModalBody>
+        <ModalFooter>
+          <Button variant="light" onPress={onClose}>
+            Close
+          </Button>
+          <Button color="primary" isLoading={loading} onPress={handleBake}>
+            {generatedUrl ? 'Bake again' : 'Make one stream'}
+          </Button>
+        </ModalFooter>
+      </ModalContent>
+    </Modal>
+  );
+}
+
+export default AlbumMintModal;

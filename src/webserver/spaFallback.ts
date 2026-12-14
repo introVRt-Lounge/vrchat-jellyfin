@@ -5,11 +5,12 @@
  */
 
 const SPA_PATH =
-    /^\/(library|tvshow|season|item)\/[^/]+\/?$/;
+    /^\/(library|tvshow|season|item|listen|album)\/[^/]+\/?$/;
 
 export function isSpaClientPath(pathname: string): boolean {
     if (!pathname) return false;
     // Strip query/hash if a full URL sneaks in
     const path = pathname.split("?")[0].split("#")[0];
+    if (path === "/listen" || path === "/listen/") return true;
     return SPA_PATH.test(path);
 }

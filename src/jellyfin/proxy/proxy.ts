@@ -42,6 +42,8 @@ export interface ProxyOptions {
     subtitleMethod?: SubtitleMethod;
     /** Jellyfin MediaSource Id when the item has multiple files/versions. */
     mediaSourceId?: string;
+    /** Local still-art MP4 from an album bake. When set, /v/:id serves this file. */
+    bakedFilePath?: string;
 }
 
 export enum SubtitleMethod {

@@ -10,12 +10,18 @@ describe("SPA client path matcher", () => {
         assert.equal(isSpaClientPath("/season/xyz"), true);
         assert.equal(isSpaClientPath("/item/abc123"), true);
         assert.equal(isSpaClientPath("/library/abc/"), true);
+        assert.equal(isSpaClientPath("/listen"), true);
+        assert.equal(isSpaClientPath("/listen/musiclib"), true);
+        assert.equal(isSpaClientPath("/album/alb1"), true);
     });
 
     it("rejects API and asset paths", () => {
         assert.equal(isSpaClientPath("/"), false);
         assert.equal(isSpaClientPath("/libraries"), false);
         assert.equal(isSpaClientPath("/libraries/f137/items"), false);
+        assert.equal(isSpaClientPath("/music/lib/albums"), false);
+        assert.equal(isSpaClientPath("/albums/alb1"), false);
+        assert.equal(isSpaClientPath("/albums/jobs/job1"), false);
         assert.equal(isSpaClientPath("/items/abc/details"), false);
         assert.equal(isSpaClientPath("/tvshows/abc/seasons"), false);
         assert.equal(isSpaClientPath("/seasons/xyz/episodes"), false);

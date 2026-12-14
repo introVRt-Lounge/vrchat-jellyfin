@@ -5,6 +5,9 @@ import LibraryPage from './pages/LibraryPage';
 import TVShowPage from './pages/TVShowPage';
 import SeasonPage from './pages/SeasonPage';
 import ItemPage from './pages/ItemPage';
+import ListenLibrariesPage from './pages/ListenLibrariesPage';
+import ListenLibraryPage from './pages/ListenLibraryPage';
+import AlbumPage from './pages/AlbumPage';
 import { applyUiTheme, fetchUiConfig } from './uiConfig';
 
 function App() {
@@ -42,6 +45,9 @@ function App() {
         <Route path="/tvshow/:showId" element={<TVShowPage />} />
         <Route path="/season/:seasonId" element={<SeasonPage />} />
         <Route path="/item/:itemId" element={<ItemPage />} />
+        <Route path="/listen" element={<ListenLibrariesPage />} />
+        <Route path="/listen/:libraryId" element={<ListenLibraryPage />} />
+        <Route path="/album/:albumId" element={<AlbumPage />} />
       </Routes>
     </div>
   );

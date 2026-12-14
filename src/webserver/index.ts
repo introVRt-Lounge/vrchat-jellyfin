@@ -25,6 +25,17 @@ import {
     loadFanoutJobs,
     startFanoutJob,
 } from "../oci/fanoutJobs";
+import {
+    audioJobPublicView,
+    configureAudioJobs,
+    createAudioJob,
+    getAudioJob,
+    loadAudioJobs,
+    startAudioJob,
+} from "../audio/audioJobs";
+import { runAlbumBakeJob, audioBakeDir } from "../audio/albumStream";
+import { bakedAudioFilePath, isBakedAudioProxy, isSafeBakedPath } from "../audio/bakedStream";
+import { existsSync } from "fs";
 // SPA deep-link routes below mirror client/App.tsx.
 
 const app = express();
@@ -156,6 +167,80 @@ app.get("/seasons/:seasonId/episodes", requireJellyfin, async (req, res) => {
         console.error("Error fetching season episodes:", error);
         res.status(500).json({ error: "Failed to fetch episodes" });
     }
+});
+
+app.get("/music/:libraryId/albums", requireJellyfin, async (req, res) => {
+    try {
+        const { libraryId } = req.params;
+        const { limit = "100000", offset = "0" } = req.query;
+        const albums = await client.getMusicAlbums(
+            libraryId,
+            parseInt(limit as string, 10) || 100000,
+            parseInt(offset as string, 10) || 0,
+        );
+        res.json(albums);
+    } catch (error) {
+        console.error("Error fetching music albums:", error);
+        res.status(500).json({ error: "Failed to fetch albums" });
+    }
+});
+
+app.get("/albums/jobs/:jobId", requireJellyfin, (req, res) => {
+    const job = getAudioJob(req.params.jobId);
+    if (!job) {
+        res.status(404).json({ error: "Album bake job not found" });
+        return;
+    }
+    res.json(audioJobPublicView(job));
+});
+
+app.get("/albums/:albumId", requireJellyfin, async (req, res) => {
+    try {
+        const details = await client.getAlbumDetails(req.params.albumId);
+        if (!details) {
+            return res.status(404).json({ error: "Album not found" });
+        }
+        res.json(details);
+    } catch (error) {
+        console.error("Error fetching album details:", error);
+        res.status(500).json({ error: "Failed to fetch album" });
+    }
+});
+
+app.post("/albums/:albumId/stream", requireJellyfin, async (req, res) => {
+    const albumId = req.params.albumId;
+    const { ttlHours } = req.body || {};
+
+    const jwt =
+        req.header("cf-access-jwt-assertion") ||
+        req.header("Cf-Access-Jwt-Assertion") ||
+        undefined;
+    const payload = decodeAccessJwtPayload(jwt || "");
+    const allowExtended = allowsExtendedTtl(payload);
+    const wanted = resolveTtlMs(ttlHours, { allowExtended: true });
+
+    if (wanted.extended && !allowExtended) {
+        res.status(403).json({
+            error: "Longer stream URLs require an admin Discord role.",
+            defaultHours: Math.round(ProxyManager.PROXY_TIMEOUT / (60 * 60 * 1000)),
+        });
+        return;
+    }
+
+    const details = await client.getAlbumDetails(albumId);
+    if (!details) {
+        res.status(404).json({ error: "Album not found" });
+        return;
+    }
+    if (!details.tracks.length) {
+        res.status(400).json({ error: "Album has no tracks to bake" });
+        return;
+    }
+
+    const job = createAudioJob({ albumId, ttlMs: wanted.ttlMs });
+    console.log(`Album bake accepted job=${job.jobId} album=${albumId} tracks=${details.tracks.length}`);
+    startAudioJob(job.jobId);
+    res.status(202).json(audioJobPublicView(job));
 });
 
 app.get("/items/:itemId/details", requireJellyfin, async (req, res) => {
@@ -316,6 +401,19 @@ app.get("/v/:id", async (req, res) => {
         return;
     }
 
+    if (isBakedAudioProxy(proxy)) {
+        const filePath = bakedAudioFilePath(proxy);
+        const bakeDir = audioBakeDir();
+        if (!filePath || !isSafeBakedPath(filePath, bakeDir) || !existsSync(filePath)) {
+            res.status(404).send("Album bake not found or expired. Mint a new URL from the UI.");
+            return;
+        }
+        res.setHeader("Content-Type", "video/mp4");
+        res.setHeader("Accept-Ranges", "bytes");
+        res.sendFile(path.resolve(filePath));
+        return;
+    }
+
     if (!jellyfinReady) {
         res.status(503).send("Jellyfin authentication not ready; retry shortly.");
         return;
@@ -377,6 +475,9 @@ app.get("/library/:libraryId", sendSpaShell);
 app.get("/tvshow/:showId", sendSpaShell);
 app.get("/season/:seasonId", sendSpaShell);
 app.get("/item/:itemId", sendSpaShell);
+app.get("/listen", sendSpaShell);
+app.get("/listen/:libraryId", sendSpaShell);
+app.get("/album/:albumId", sendSpaShell);
 
 ProxyManager.init();
 
@@ -410,6 +511,16 @@ configureFanoutJobs({
     },
 });
 void loadFanoutJobs();
+
+const audioJobStorePath = path.join(
+    path.dirname(process.env.PROXY_STORE_PATH || "./data/proxies.json"),
+    "audio-jobs.json",
+);
+configureAudioJobs({
+    storePath: audioJobStorePath,
+    runner: runAlbumBakeJob,
+});
+void loadAudioJobs();
 
 console.log("Starting VRChat Jellyfin server...");
 
