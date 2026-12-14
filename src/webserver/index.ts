@@ -35,6 +35,7 @@ import {
 } from "../audio/audioJobs";
 import { runAlbumBakeJob, audioBakeDir } from "../audio/albumStream";
 import { bakedAudioFilePath, isBakedAudioProxy, isSafeBakedPath } from "../audio/bakedStream";
+import { parseAlbumListQuery } from "../jellyfin/albumListQuery";
 import { existsSync } from "fs";
 // SPA deep-link routes below mirror client/App.tsx.
 
@@ -172,12 +173,11 @@ app.get("/seasons/:seasonId/episodes", requireJellyfin, async (req, res) => {
 app.get("/music/:libraryId/albums", requireJellyfin, async (req, res) => {
     try {
         const { libraryId } = req.params;
-        const { limit = "100000", offset = "0" } = req.query;
-        const albums = await client.getMusicAlbums(
-            libraryId,
-            parseInt(limit as string, 10) || 100000,
-            parseInt(offset as string, 10) || 0,
-        );
+        const parsed = parseAlbumListQuery(req.query);
+        const albums = await client.getMusicAlbums(libraryId, {
+            searchTerm: parsed.mode === "search" ? parsed.q : undefined,
+            limit: parsed.limit,
+        });
         res.json(albums);
     } catch (error) {
         console.error("Error fetching music albums:", error);

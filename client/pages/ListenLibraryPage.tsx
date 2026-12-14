@@ -1,8 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { Input, Card, CardBody, Button } from '@heroui/react';
 import { MagnifyingGlassIcon, XMarkIcon } from '@heroicons/react/24/outline';
-import { filterCatalogByQuery } from '../../src/jellyfin/catalogSearch';
 import { formatRuntime } from '../formatRuntime';
 
 interface AlbumItem {
@@ -15,61 +14,57 @@ interface AlbumItem {
   thumbnailUrl: string | null;
 }
 
-const PAGE_SIZE = 50;
-const CATALOG_LIMIT = 100000;
-
 function ListenLibraryPage() {
   const { libraryId } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
   const navState = (location.state || {}) as { libraryName?: string };
 
-  const [catalog, setCatalog] = useState<AlbumItem[]>([]);
+  const [albums, setAlbums] = useState<AlbumItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
   useEffect(() => {
     if (!libraryId) return;
     let cancelled = false;
+    const q = searchQuery.trim();
+    const delay = q ? 250 : 0;
 
-    const loadCatalog = async () => {
-      setLoading(true);
+    const loadAlbums = async () => {
+      if (q) setSearching(true);
+      else setLoading(true);
       setError(null);
-      setSearchQuery('');
-      setVisibleCount(PAGE_SIZE);
-      setCatalog([]);
       try {
         const params = new URLSearchParams();
-        params.set('limit', String(CATALOG_LIMIT));
-        params.set('offset', '0');
+        if (q) params.set('q', q);
         const response = await fetch(`/music/${libraryId}/albums?${params}`);
         if (!response.ok) {
           throw new Error(`Failed to fetch albums: ${response.status}`);
         }
         const data: AlbumItem[] = await response.json();
         if (cancelled) return;
-        setCatalog(data);
+        setAlbums(data);
       } catch (err) {
         console.error('Error fetching albums:', err);
         if (!cancelled) {
           setError('Failed to load albums. Please try again later.');
         }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+          setSearching(false);
+        }
       }
     };
 
-    loadCatalog();
+    const timer = window.setTimeout(loadAlbums, delay);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
-  }, [libraryId]);
-
-  useEffect(() => {
-    setVisibleCount(PAGE_SIZE);
-  }, [searchQuery]);
+  }, [libraryId, searchQuery]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -83,16 +78,9 @@ function ListenLibraryPage() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const filtered = useMemo(
-    () => filterCatalogByQuery(catalog, searchQuery),
-    [catalog, searchQuery],
-  );
-  const items = filtered.slice(0, visibleCount);
-  const hasMore = filtered.length > visibleCount;
-
   const clearSearch = () => setSearchQuery('');
-
   const title = navState.libraryName || 'Albums';
+  const searchingActive = Boolean(searchQuery.trim());
 
   if (loading) {
     return (
@@ -111,7 +99,7 @@ function ListenLibraryPage() {
     );
   }
 
-  if (error && catalog.length === 0) {
+  if (error && albums.length === 0) {
     return (
       <div className="p-4 sm:p-8 max-w-7xl mx-auto">
         <h1 className="text-2xl sm:text-3xl font-bold mb-8">{title}</h1>
@@ -159,17 +147,17 @@ function ListenLibraryPage() {
             }
           />
           <p className="text-sm text-gray-400 mt-2">
-            {searchQuery.trim()
-              ? `Showing ${items.length} of ${filtered.length} ${
-                  filtered.length === 1 ? 'result' : 'results'
-                } — press Esc or clear to reset`
-              : `Tip: press / to focus search · ${catalog.length} albums loaded`}
+            {searchingActive
+              ? searching
+                ? 'Searching…'
+                : `${albums.length} ${albums.length === 1 ? 'result' : 'results'} — press Esc or clear to reset`
+              : `Latest ${albums.length} additions · press / to search the rest`}
           </p>
         </div>
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
-        {items.map((album) => (
+        {albums.map((album) => (
           <Card
             key={album.itemId}
             isPressable
@@ -209,24 +197,16 @@ function ListenLibraryPage() {
         ))}
       </div>
 
-      {items.length === 0 && (
+      {albums.length === 0 && (
         <div className="text-center py-12">
           <p className="text-gray-400 mb-4">
-            {searchQuery ? `No albums found for "${searchQuery}"` : 'This library is empty.'}
+            {searchingActive ? `No albums found for "${searchQuery}"` : 'This library is empty.'}
           </p>
-          {searchQuery && (
+          {searchingActive && (
             <Button onPress={clearSearch} variant="ghost">
               Clear search
             </Button>
           )}
-        </div>
-      )}
-
-      {hasMore && items.length > 0 && (
-        <div className="flex justify-center mt-8">
-          <Button color="primary" onPress={() => setVisibleCount((n) => n + PAGE_SIZE)}>
-            Load more
-          </Button>
         </div>
       )}
     </div>
