@@ -10,8 +10,10 @@ import { pipeline } from "stream/promises";
 import fetch from "node-fetch";
 import { client } from "../jellyfin";
 import ProxyManager from "../jellyfin/proxy/proxyManager";
-import { bakeAlbumMp4, writeFallbackCover } from "./albumBake";
-import type { AudioJobRecord, AudioJobResult } from "./audioJobs";
+import { bakeAlbumMp4, normalizeTrackAudio, probeTrackSilence, writeFallbackCover } from "./albumBake";
+import { setAudioJobTracks, type AudioJobRecord, type AudioJobResult } from "./audioJobs";
+import { isMostlySilent, type MixTrack } from "./listenMix";
+import { buildAlbumListenMix } from "./listenMixBuild";
 import type { AlbumTrack } from "../jellyfin/albumCatalog";
 
 export function audioBakeDir(): string {
@@ -34,35 +36,45 @@ async function downloadToFile(url: string, dest: string): Promise<void> {
     await pipeline(response.body, createWriteStream(dest));
 }
 
+function asMixTrack(track: AlbumTrack, artist: string | null): MixTrack {
+    return {
+        itemId: track.itemId,
+        name: track.name,
+        artist,
+        runtimeTicks: track.runtimeTicks,
+    };
+}
+
 async function resolveBakeSource(bakeKey: string): Promise<{
     coverItemId: string;
-    tracks: AlbumTrack[];
+    tracks: MixTrack[];
 }> {
-    if (bakeKey.startsWith("mix:")) {
-        const albumId = bakeKey.slice(4);
-        const album = await client.getAlbumDetails(albumId);
-        if (!album) throw new Error("Album not found");
-        const tracks = await client.getInstantMixTracks(albumId, 20);
-        if (!tracks.length) throw new Error("Instant Mix returned no tracks");
+    if (bakeKey.startsWith("mix2:")) {
+        const albumId = bakeKey.slice(5);
+        const tracks = await buildAlbumListenMix(albumId);
         return { coverItemId: albumId, tracks };
     }
 
     const album = await client.getAlbumDetails(bakeKey);
     if (album) {
         if (!album.tracks.length) throw new Error("Album has no tracks");
-        return { coverItemId: bakeKey, tracks: album.tracks };
+        return {
+            coverItemId: bakeKey,
+            tracks: album.tracks.map((track) => asMixTrack(track, album.album.artist)),
+        };
     }
 
     const audio = await client.getAudioTrack(bakeKey);
     if (!audio) throw new Error("Track not found");
     return {
         coverItemId: audio.albumId || bakeKey,
-        tracks: [audio.track],
+        tracks: [asMixTrack(audio.track, audio.artist)],
     };
 }
 
 export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResult> {
     const source = await resolveBakeSource(job.albumId);
+    await setAudioJobTracks(job.jobId, source.tracks);
 
     const bakeRoot = audioBakeDir();
     const workDir = path.join(bakeRoot, job.jobId);
@@ -80,13 +92,21 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
             await writeFallbackCover(coverPath);
         }
 
+        const kept: MixTrack[] = [];
         const trackPaths: string[] = [];
         for (let i = 0; i < source.tracks.length; i++) {
             const track = source.tracks[i];
-            const dest = path.join(workDir, `track-${String(i + 1).padStart(3, "0")}`);
-            await downloadToFile(client.buildStaticAudioUrl(track.itemId), dest);
+            const raw = path.join(workDir, `raw-${String(i + 1).padStart(3, "0")}`);
+            const dest = path.join(workDir, `track-${String(i + 1).padStart(3, "0")}.wav`);
+            await downloadToFile(client.buildStaticAudioUrl(track.itemId), raw);
+            const silence = await probeTrackSilence(raw);
+            if (isMostlySilent(silence)) continue;
+            await normalizeTrackAudio(raw, dest);
+            kept.push(track);
             trackPaths.push(dest);
         }
+        if (!trackPaths.length) throw new Error("Every mix track was silent or unreadable");
+        await setAudioJobTracks(job.jobId, kept);
 
         const outputPath = path.join(bakeRoot, `${job.jobId}.mp4`);
         await bakeAlbumMp4({

@@ -79,6 +79,65 @@ export function buildAlbumBakeArgs(opts: {
     ];
 }
 
+export async function normalizeTrackAudio(inputPath: string, outputPath: string): Promise<void> {
+    await execFileAsync(ffmpegBinary(), [
+        "-y",
+        "-i",
+        inputPath,
+        "-vn",
+        "-ac",
+        "2",
+        "-ar",
+        "44100",
+        "-c:a",
+        "pcm_s16le",
+        outputPath,
+    ]);
+}
+
+export async function probeTrackSilence(filePath: string): Promise<{
+    durationSec: number;
+    silenceSec: number;
+}> {
+    let durationSec = 0;
+    try {
+        const probed = await execFileAsync(ffprobeBinary(), [
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            filePath,
+        ]);
+        durationSec = Number(String(probed.stdout || "").trim());
+    } catch {
+        durationSec = 0;
+    }
+    let silenceSec = 0;
+    try {
+        const detected = await execFileAsync(
+            ffmpegBinary(),
+            ["-hide_banner", "-i", filePath, "-af", "silencedetect=noise=-60dB:d=2", "-f", "null", "-"],
+            { maxBuffer: 4 * 1024 * 1024 },
+        );
+        const log = `${detected.stderr || ""}${detected.stdout || ""}`;
+        for (const match of log.matchAll(/silence_duration:\s*([0-9.]+)/g)) {
+            silenceSec += Number(match[1]);
+        }
+    } catch (err) {
+        const detail = err && typeof err === "object" && "stderr" in err ? String((err as { stderr?: string }).stderr || "") : "";
+        for (const match of detail.matchAll(/silence_duration:\s*([0-9.]+)/g)) {
+            silenceSec += Number(match[1]);
+        }
+        if (!detail) throw err;
+    }
+    return {
+        durationSec: Number.isFinite(durationSec) ? durationSec : 0,
+        silenceSec,
+    };
+}
+
 export async function bakeAlbumMp4(opts: {
     imagePath: string;
     trackPaths: string[];

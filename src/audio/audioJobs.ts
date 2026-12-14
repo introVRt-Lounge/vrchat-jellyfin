@@ -10,6 +10,12 @@ export interface AudioJobResult {
     expiresAt?: string;
 }
 
+export interface AudioJobTrack {
+    itemId: string;
+    name: string | null;
+    artist: string | null;
+}
+
 export interface AudioJobRecord {
     jobId: string;
     albumId: string;
@@ -19,6 +25,7 @@ export interface AudioJobRecord {
     updatedAt: string;
     error?: string;
     result?: AudioJobResult;
+    tracks?: AudioJobTrack[];
 }
 
 type AudioRunner = (job: AudioJobRecord) => Promise<AudioJobResult>;
@@ -90,6 +97,10 @@ export function getAudioJob(jobId: string): AudioJobRecord | undefined {
     return jobs.get(jobId);
 }
 
+export async function setAudioJobTracks(jobId: string, tracks: AudioJobTrack[]): Promise<void> {
+    await updateJob(jobId, { tracks });
+}
+
 export function createAudioJob(opts: { albumId: string; ttlMs: number }): AudioJobRecord {
     const now = new Date().toISOString();
     const job: AudioJobRecord = {
@@ -157,5 +168,6 @@ export function audioJobPublicView(job: AudioJobRecord) {
         proxyId: job.result?.proxyId,
         expiresAt: job.result?.expiresAt,
         statusUrl: `/albums/jobs/${job.jobId}`,
+        tracks: job.tracks || [],
     };
 }

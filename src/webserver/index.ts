@@ -35,6 +35,8 @@ import {
     startAudioJob,
 } from "../audio/audioJobs";
 import { runAlbumBakeJob, audioBakeDir } from "../audio/albumStream";
+import { mixBakeKey } from "../audio/listenMix";
+import { buildAlbumListenMix } from "../audio/listenMixBuild";
 import { bakedAudioFilePath, isBakedAudioProxy, isSafeBakedPath } from "../audio/bakedStream";
 import { parseAlbumListQuery } from "../jellyfin/albumListQuery";
 import { findReusableBake } from "../audio/bakeReuse";
@@ -268,6 +270,18 @@ app.post("/albums/:albumId/stream", requireJellyfin, async (req, res) => {
     reuseOrStartBake(res, albumId, ttlMs, "Album");
 });
 
+app.get("/albums/:albumId/mix", requireJellyfin, async (req, res) => {
+    try {
+        const tracks = await buildAlbumListenMix(req.params.albumId);
+        res.json({ albumId: req.params.albumId, tracks });
+    } catch (error) {
+        const message = error instanceof Error ? error.message : "Failed to build mix";
+        const status = message === "Album not found" ? 404 : 500;
+        if (status === 500) console.error("Error building listen mix:", error);
+        res.status(status).json({ error: message });
+    }
+});
+
 app.post("/albums/:albumId/mix", requireJellyfin, async (req, res) => {
     const albumId = req.params.albumId;
     const ttlMs = readBakeTtl(req, res);
@@ -277,7 +291,7 @@ app.post("/albums/:albumId/mix", requireJellyfin, async (req, res) => {
         res.status(404).json({ error: "Album not found" });
         return;
     }
-    reuseOrStartBake(res, `mix:${albumId}`, ttlMs, "Instant Mix");
+    reuseOrStartBake(res, mixBakeKey(albumId), ttlMs, "Instant Mix");
 });
 
 app.post("/tracks/:trackId/stream", requireJellyfin, async (req, res) => {
