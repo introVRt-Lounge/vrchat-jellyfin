@@ -10,7 +10,7 @@ import { isAllowedImageType, sanitizeImageQuery } from "../jellyfin/imageUrl";
 import { buildUiConfig } from "./uiConfig";
 import { initAlbumRequests, initMovieRequests } from "../request";
 import { mountYoutubeRoutes } from "../youtube/youtubeRoutes";
-import { decodeAccessJwtPayload } from "../request/accessIdentity";
+import { accessTokenFromRequest, decodeAccessJwtPayload } from "../request/accessIdentity";
 import {
     allowsExtendedTtl,
     resolveTtlMs,
@@ -222,10 +222,7 @@ app.get("/albums/:albumId", requireJellyfin, async (req, res) => {
 
 function readBakeTtl(req: express.Request, res: express.Response): number | null {
     const { ttlHours } = req.body || {};
-    const jwt =
-        req.header("cf-access-jwt-assertion") ||
-        req.header("Cf-Access-Jwt-Assertion") ||
-        undefined;
+    const jwt = accessTokenFromRequest(req);
     const payload = decodeAccessJwtPayload(jwt || "");
     const allowExtended = allowsExtendedTtl(payload);
     const wanted = resolveTtlMs(ttlHours, { allowExtended: true });
@@ -346,10 +343,7 @@ app.post("/i/:id", requireJellyfin, async (req, res) => {
     const itemId = req.params.id;
     const { subtitleStreamIndex, ttlHours, mediaSourceId } = req.body || {};
 
-    const jwt =
-        req.header("cf-access-jwt-assertion") ||
-        req.header("Cf-Access-Jwt-Assertion") ||
-        undefined;
+    const jwt = accessTokenFromRequest(req);
     const payload = decodeAccessJwtPayload(jwt || "");
     const allowExtended = allowsExtendedTtl(payload);
     const wanted = resolveTtlMs(ttlHours, { allowExtended: true });

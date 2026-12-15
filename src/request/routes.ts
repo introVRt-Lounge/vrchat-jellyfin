@@ -1,5 +1,5 @@
 import express from "express";
-import { identityFromRequestHeaders } from "./accessIdentity";
+import { identityFromRequest } from "./accessIdentity";
 import { postMovieRequestQueued } from "./discordNotify";
 import { RadarrClient } from "./radarrClient";
 import { MovieRequestStore } from "./requestStore";
@@ -22,9 +22,7 @@ export function mountMovieRequestRoutes(
             res.status(503).json({ error: "Movie requests are not configured." });
             return;
         }
-        const identity = identityFromRequestHeaders({
-            get: (n) => req.header(n) || undefined,
-        });
+        const identity = await identityFromRequest(req);
         if (!identity) {
             res.status(401).json({
                 error: "Could not identify Discord user. Sign in via Discord Access (OIDC claim id required).",
@@ -64,9 +62,7 @@ export function mountMovieRequestRoutes(
             res.status(503).json({ error: "Movie requests are not configured." });
             return;
         }
-        const identity = identityFromRequestHeaders({
-            get: (n) => req.header(n) || undefined,
-        });
+        const identity = await identityFromRequest(req);
         if (!identity) {
             res.status(401).json({
                 error: "Could not identify Discord user. Sign in via Discord Access (OIDC claim id required).",

@@ -1,5 +1,5 @@
 import express from "express";
-import { identityFromRequestHeaders } from "./accessIdentity";
+import { identityFromRequest } from "./accessIdentity";
 import { AlbumRequestStore } from "./albumRequestStore";
 import { postAlbumRequestQueued } from "./discordNotify";
 import { LidarrClient } from "./lidarrClient";
@@ -111,9 +111,7 @@ export function mountAlbumRequestRoutes(
             res.status(503).json({ error: "Album requests are not configured." });
             return;
         }
-        const identity = identityFromRequestHeaders({
-            get: (n) => req.header(n) || undefined,
-        });
+        const identity = await identityFromRequest(req);
         if (!identity) {
             res.status(401).json({
                 error: "Could not identify Discord user. Sign in via Discord Access (OIDC claim id required).",
@@ -145,9 +143,7 @@ export function mountAlbumRequestRoutes(
             res.status(503).json({ error: "Album requests are not configured." });
             return;
         }
-        const identity = identityFromRequestHeaders({
-            get: (n) => req.header(n) || undefined,
-        });
+        const identity = await identityFromRequest(req);
         if (!identity) {
             res.status(401).json({
                 error: "Could not identify Discord user. Sign in via Discord Access (OIDC claim id required).",
