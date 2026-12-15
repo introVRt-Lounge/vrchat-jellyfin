@@ -9,6 +9,7 @@ import path from "path";
 import { pipeline } from "stream/promises";
 import fetch from "node-fetch";
 import { client } from "../jellyfin";
+import { withJellyfinAuthRetry } from "../jellyfin/authRetry";
 import ProxyManager from "../jellyfin/proxy/proxyManager";
 import { bakeAlbumMp4, normalizeTrackAudio, probeTrackSilence, writeFallbackCover } from "./albumBake";
 import { setAudioJobTracks, type AudioJobRecord, type AudioJobResult } from "./audioJobs";
@@ -26,14 +27,19 @@ export function audioBitrate(): number {
     return Number.isFinite(n) && n > 0 ? n : 192000;
 }
 
-async function downloadToFile(url: string, dest: string): Promise<void> {
-    const response = await fetch(url, {
-        headers: { "User-Agent": "Jellyfin VRChat Proxy (jellyfin-vrchat)" },
-    });
-    if (!response.ok || !response.body) {
-        throw new Error(`Download failed (${response.status}) for ${dest}`);
-    }
-    await pipeline(response.body, createWriteStream(dest));
+async function downloadToFile(urlFor: () => string, dest: string): Promise<void> {
+    await withJellyfinAuthRetry(async () => {
+        const response = await fetch(urlFor(), {
+            headers: { "User-Agent": "Jellyfin VRChat Proxy (jellyfin-vrchat)" },
+        });
+        if (response.status === 401) {
+            throw Object.assign(new Error("Jellyfin audio unauthorized"), { status: 401 });
+        }
+        if (!response.ok || !response.body) {
+            throw new Error(`Download failed (${response.status}) for ${dest}`);
+        }
+        await pipeline(response.body, createWriteStream(dest));
+    }, () => client.authenticate());
 }
 
 function asMixTrack(track: AlbumTrack, artist: string | null): MixTrack {
@@ -101,7 +107,7 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
             const track = source.tracks[i];
             const raw = path.join(workDir, `raw-${String(i + 1).padStart(3, "0")}`);
             const dest = path.join(workDir, `track-${String(i + 1).padStart(3, "0")}.wav`);
-            await downloadToFile(client.buildStaticAudioUrl(track.itemId), raw);
+            await downloadToFile(() => client.buildStaticAudioUrl(track.itemId), raw);
             const silence = await probeTrackSilence(raw);
             if (isMostlySilent(silence)) continue;
             await normalizeTrackAudio(raw, dest);

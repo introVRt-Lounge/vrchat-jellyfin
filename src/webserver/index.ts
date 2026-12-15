@@ -4,6 +4,7 @@ import express from "express";
 import http from "http";
 import ProxyManager from "../jellyfin/proxy/proxyManager";
 import { client } from "../jellyfin";
+import { logJellyfinError } from "../jellyfin/safeLog";
 import { ProxyOptions, SubtitleMethod } from "../jellyfin/proxy/proxy";
 import { isAllowedImageType, sanitizeImageQuery } from "../jellyfin/imageUrl";
 import { buildUiConfig } from "./uiConfig";
@@ -46,6 +47,12 @@ import { existsSync } from "fs";
 const app = express();
 
 let jellyfinReady = false;
+let authLoopRunning = false;
+
+client.setAuthListener((ready) => {
+    jellyfinReady = ready;
+    if (!ready) void authenticateWithRetry();
+});
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
@@ -132,7 +139,7 @@ app.get("/libraries", requireJellyfin, async (req, res) => {
         const libraries = await client.getLibraries();
         res.json(libraries);
     } catch (error) {
-        console.error("Error fetching libraries:", error);
+        logJellyfinError("Error fetching libraries:", error);
         res.status(500).json({ error: "Failed to fetch libraries" });
     }
 });
@@ -149,7 +156,7 @@ app.get("/libraries/:libraryId/items", requireJellyfin, async (req, res) => {
         );
         res.json(items);
     } catch (error) {
-        console.error("Error fetching library items:", error);
+        logJellyfinError("Error fetching library items:", error);
         res.status(500).json({ error: "Failed to fetch library items" });
     }
 });
@@ -160,7 +167,7 @@ app.get("/tvshows/:showId/seasons", requireJellyfin, async (req, res) => {
         const seasons = await client.getTVShowSeasons(showId);
         res.json(seasons);
     } catch (error) {
-        console.error("Error fetching TV show seasons:", error);
+        logJellyfinError("Error fetching TV show seasons:", error);
         res.status(500).json({ error: "Failed to fetch seasons" });
     }
 });
@@ -171,7 +178,7 @@ app.get("/seasons/:seasonId/episodes", requireJellyfin, async (req, res) => {
         const episodes = await client.getSeasonEpisodes(seasonId);
         res.json(episodes);
     } catch (error) {
-        console.error("Error fetching season episodes:", error);
+        logJellyfinError("Error fetching season episodes:", error);
         res.status(500).json({ error: "Failed to fetch episodes" });
     }
 });
@@ -186,7 +193,7 @@ app.get("/music/:libraryId/albums", requireJellyfin, async (req, res) => {
         });
         res.json(albums);
     } catch (error) {
-        console.error("Error fetching music albums:", error);
+        logJellyfinError("Error fetching music albums:", error);
         res.status(500).json({ error: "Failed to fetch albums" });
     }
 });
@@ -208,7 +215,7 @@ app.get("/albums/:albumId", requireJellyfin, async (req, res) => {
         }
         res.json(details);
     } catch (error) {
-        console.error("Error fetching album details:", error);
+        logJellyfinError("Error fetching album details:", error);
         res.status(500).json({ error: "Failed to fetch album" });
     }
 });
@@ -283,7 +290,7 @@ app.get("/albums/:albumId/mix", requireJellyfin, async (req, res) => {
     } catch (error) {
         const message = error instanceof Error ? error.message : "Failed to build mix";
         const status = message === "Album not found" ? 404 : 500;
-        if (status === 500) console.error("Error building listen mix:", error);
+        if (status === 500) logJellyfinError("Error building listen mix:", error);
         res.status(status).json({ error: message });
     }
 });
@@ -327,7 +334,7 @@ app.get("/items/:itemId/details", requireJellyfin, async (req, res) => {
         }
         res.json(details);
     } catch (error) {
-        console.error("Error fetching item details:", error);
+        logJellyfinError("Error fetching item details:", error);
         res.status(500).json({ error: "Failed to fetch item details" });
     }
 });
@@ -448,7 +455,7 @@ app.get("/img/:itemId", requireJellyfin, async (req, res) => {
 
         response.body.pipe(res);
     } catch (err) {
-        console.error("Error in /img/:itemId route:", err);
+        logJellyfinError("Error in /img/:itemId route:", err);
         res.status(500).send("Internal server error while proxying image");
     }
 });
@@ -460,7 +467,7 @@ app.get("/subtitles/:itemId", requireJellyfin, async (req, res) => {
         const subtitleStreams = await client.getSubtitleStreams(itemId);
         res.json({ subtitleStreams });
     } catch (error) {
-        console.error("Error fetching subtitle streams:", error);
+        logJellyfinError("Error fetching subtitle streams:", error);
         res.status(500).json({ error: "Failed to fetch subtitle streams." });
     }
 });
@@ -517,28 +524,34 @@ app.get("/v/:id", async (req, res) => {
         response.body.pipe(res);
         console.log(`Piping stream to client with options:`, options);
     } catch (err) {
-        console.error("Error in /v/:id route:", err);
+        logJellyfinError("Error in /v/:id route:", err);
         res.status(500).send("Internal server error while proxying video stream.");
     }
 });
 
 async function authenticateWithRetry() {
+    if (authLoopRunning) return;
+    authLoopRunning = true;
     const maxAttempts = parseInt(process.env.JELLYFIN_AUTH_RETRIES || "30", 10);
     const delayMs = parseInt(process.env.JELLYFIN_AUTH_RETRY_MS || "5000", 10);
 
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-        const success = await client.authenticate();
-        if (success) {
-            jellyfinReady = true;
-            console.log("Jellyfin authentication ready");
-            return;
+    try {
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+            const success = await client.authenticate();
+            if (success) {
+                jellyfinReady = true;
+                console.log("Jellyfin authentication ready");
+                return;
+            }
+            console.error(
+                `Jellyfin auth failed (attempt ${attempt}/${maxAttempts}); retrying in ${delayMs}ms`,
+            );
+            await new Promise((r) => setTimeout(r, delayMs));
         }
-        console.error(
-            `Jellyfin auth failed (attempt ${attempt}/${maxAttempts}); retrying in ${delayMs}ms`,
-        );
-        await new Promise((r) => setTimeout(r, delayMs));
+        console.error("Jellyfin authentication exhausted retries; API routes will stay 503");
+    } finally {
+        authLoopRunning = false;
     }
-    console.error("Jellyfin authentication exhausted retries; API routes will stay 503");
 }
 
 /** Hard refresh / deep link into React Router (must be after all API routes). */
