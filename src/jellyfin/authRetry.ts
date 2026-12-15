@@ -45,7 +45,6 @@ export function attachAxiosAuthRetry(
         if (!header) return;
         config.headers = config.headers || {};
         (config.headers as Record<string, string>).Authorization = header;
-        (config.headers as Record<string, string>)["X-Emby-Authorization"] = header;
     };
 
     axiosInstance.interceptors.request.use((config) => {

@@ -13,6 +13,7 @@ import axios from "axios";
 import fetch from "node-fetch";
 import { resolve } from "path";
 import { attachAxiosAuthRetry, withJellyfinAuthRetry } from "./authRetry";
+import { logJellyfinError } from "./safeLog";
 import { ProxyOptions, SubtitleMethod } from "./proxy/proxy";
 import {
     buildPublicImageUrl,
@@ -96,7 +97,7 @@ export default class JellyfinClient {
             this.authListener?.(ready);
             return ready;
         } catch (e) {
-            console.error("Failed to authenticate with Jellyfin, check your username and password", e);
+            logJellyfinError("Failed to authenticate with Jellyfin, check your username and password", e);
             this.authListener?.(false);
             return false; // Return false instead of exiting
         }
@@ -119,7 +120,7 @@ export default class JellyfinClient {
                 };
             })
         ).catch((e) => {
-            console.error("Failed to get playable media", e);
+            logJellyfinError("Failed to get playable media", e);
         });
         return items;
     }
@@ -642,12 +643,18 @@ export default class JellyfinClient {
 
     /** Server-side fetch of a Jellyfin item image (credential stays here). */
     public async getItemImage(itemId: string, imageType: string, options: ImageUrlOptions = {}) {
-        const url = buildUpstreamImageUrl(this.serverUrl, itemId, imageType, this.apiKey, options);
-        return fetch(url, {
-            headers: {
-                "User-Agent": JellyfinClient.APP_NAME,
-            },
-        });
+        return withJellyfinAuthRetry(async () => {
+            const url = buildUpstreamImageUrl(this.serverUrl, itemId, imageType, this.apiKey, options);
+            const response = await fetch(url, {
+                headers: {
+                    "User-Agent": JellyfinClient.APP_NAME,
+                },
+            });
+            if (response.status === 401) {
+                throw Object.assign(new Error("Jellyfin image unauthorized"), { status: 401 });
+            }
+            return response;
+        }, () => this.authenticate());
     }
 }
 

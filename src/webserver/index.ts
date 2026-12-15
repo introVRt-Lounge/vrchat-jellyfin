@@ -4,6 +4,7 @@ import express from "express";
 import http from "http";
 import ProxyManager from "../jellyfin/proxy/proxyManager";
 import { client } from "../jellyfin";
+import { logJellyfinError } from "../jellyfin/safeLog";
 import { ProxyOptions, SubtitleMethod } from "../jellyfin/proxy/proxy";
 import { isAllowedImageType, sanitizeImageQuery } from "../jellyfin/imageUrl";
 import { buildUiConfig } from "./uiConfig";
@@ -138,7 +139,7 @@ app.get("/libraries", requireJellyfin, async (req, res) => {
         const libraries = await client.getLibraries();
         res.json(libraries);
     } catch (error) {
-        console.error("Error fetching libraries:", error);
+        logJellyfinError("Error fetching libraries:", error);
         res.status(500).json({ error: "Failed to fetch libraries" });
     }
 });
@@ -155,7 +156,7 @@ app.get("/libraries/:libraryId/items", requireJellyfin, async (req, res) => {
         );
         res.json(items);
     } catch (error) {
-        console.error("Error fetching library items:", error);
+        logJellyfinError("Error fetching library items:", error);
         res.status(500).json({ error: "Failed to fetch library items" });
     }
 });
@@ -166,7 +167,7 @@ app.get("/tvshows/:showId/seasons", requireJellyfin, async (req, res) => {
         const seasons = await client.getTVShowSeasons(showId);
         res.json(seasons);
     } catch (error) {
-        console.error("Error fetching TV show seasons:", error);
+        logJellyfinError("Error fetching TV show seasons:", error);
         res.status(500).json({ error: "Failed to fetch seasons" });
     }
 });
@@ -177,7 +178,7 @@ app.get("/seasons/:seasonId/episodes", requireJellyfin, async (req, res) => {
         const episodes = await client.getSeasonEpisodes(seasonId);
         res.json(episodes);
     } catch (error) {
-        console.error("Error fetching season episodes:", error);
+        logJellyfinError("Error fetching season episodes:", error);
         res.status(500).json({ error: "Failed to fetch episodes" });
     }
 });
@@ -192,7 +193,7 @@ app.get("/music/:libraryId/albums", requireJellyfin, async (req, res) => {
         });
         res.json(albums);
     } catch (error) {
-        console.error("Error fetching music albums:", error);
+        logJellyfinError("Error fetching music albums:", error);
         res.status(500).json({ error: "Failed to fetch albums" });
     }
 });
@@ -214,7 +215,7 @@ app.get("/albums/:albumId", requireJellyfin, async (req, res) => {
         }
         res.json(details);
     } catch (error) {
-        console.error("Error fetching album details:", error);
+        logJellyfinError("Error fetching album details:", error);
         res.status(500).json({ error: "Failed to fetch album" });
     }
 });
@@ -289,7 +290,7 @@ app.get("/albums/:albumId/mix", requireJellyfin, async (req, res) => {
     } catch (error) {
         const message = error instanceof Error ? error.message : "Failed to build mix";
         const status = message === "Album not found" ? 404 : 500;
-        if (status === 500) console.error("Error building listen mix:", error);
+        if (status === 500) logJellyfinError("Error building listen mix:", error);
         res.status(status).json({ error: message });
     }
 });
@@ -333,7 +334,7 @@ app.get("/items/:itemId/details", requireJellyfin, async (req, res) => {
         }
         res.json(details);
     } catch (error) {
-        console.error("Error fetching item details:", error);
+        logJellyfinError("Error fetching item details:", error);
         res.status(500).json({ error: "Failed to fetch item details" });
     }
 });
@@ -454,7 +455,7 @@ app.get("/img/:itemId", requireJellyfin, async (req, res) => {
 
         response.body.pipe(res);
     } catch (err) {
-        console.error("Error in /img/:itemId route:", err);
+        logJellyfinError("Error in /img/:itemId route:", err);
         res.status(500).send("Internal server error while proxying image");
     }
 });
@@ -466,7 +467,7 @@ app.get("/subtitles/:itemId", requireJellyfin, async (req, res) => {
         const subtitleStreams = await client.getSubtitleStreams(itemId);
         res.json({ subtitleStreams });
     } catch (error) {
-        console.error("Error fetching subtitle streams:", error);
+        logJellyfinError("Error fetching subtitle streams:", error);
         res.status(500).json({ error: "Failed to fetch subtitle streams." });
     }
 });
@@ -523,7 +524,7 @@ app.get("/v/:id", async (req, res) => {
         response.body.pipe(res);
         console.log(`Piping stream to client with options:`, options);
     } catch (err) {
-        console.error("Error in /v/:id route:", err);
+        logJellyfinError("Error in /v/:id route:", err);
         res.status(500).send("Internal server error while proxying video stream.");
     }
 });
