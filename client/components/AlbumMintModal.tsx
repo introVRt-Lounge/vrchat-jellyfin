@@ -176,7 +176,12 @@ function AlbumMintModal({
       const deadline = Date.now() + 60 * 60 * 1000;
       while (Date.now() < deadline) {
         const status = typeof data.status === 'string' ? data.status : '';
-        if (status === 'ready' && typeof data.proxyId === 'string') break;
+        if (status === 'ready' && typeof data.proxyId === 'string') {
+          if (Array.isArray(data.tracks)) {
+            setMixTracks(data.tracks as BakeTrack[]);
+          }
+          break;
+        }
         if (status === 'failed') {
           throw new Error(
             (typeof data.error === 'string' && data.error) || 'Album bake failed',
@@ -217,10 +222,17 @@ function AlbumMintModal({
       setGeneratedUrl(url);
       setExpiresAt(typeof data.expiresAt === 'string' ? data.expiresAt : null);
       setProgress({ phase: 'ready', percent: 100, label: 'Ready' });
+      if (Array.isArray(data.tracks)) {
+        setMixTracks(data.tracks as BakeTrack[]);
+      }
       if (navigator.clipboard) {
-        await navigator.clipboard.writeText(url);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 3000);
+        try {
+          await navigator.clipboard.writeText(url);
+          setCopied(true);
+          setTimeout(() => setCopied(false), 3000);
+        } catch {
+          // Keep the minted URL on screen when the clipboard is blocked.
+        }
       }
     } catch (err) {
       console.error('Album mint failed:', err);

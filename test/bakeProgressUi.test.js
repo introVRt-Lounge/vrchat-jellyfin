@@ -16,4 +16,11 @@ describe("bake modal progress", () => {
         assert.match(modal, /track\.stage|row\.stage/);
         assert.doesNotMatch(modal, /Joining tracks into one MP4/);
     });
+
+    it("keeps a finished bake visible when clipboard copy is denied", () => {
+        assert.match(modal, /clipboard\.writeText/);
+        assert.match(modal, /try \{\s*await navigator\.clipboard\.writeText\(url\)/);
+        assert.match(modal, /Keep the minted URL on screen when the clipboard is blocked/);
+        assert.match(modal, /status === 'ready'[\s\S]*setMixTracks/);
+    });
 });

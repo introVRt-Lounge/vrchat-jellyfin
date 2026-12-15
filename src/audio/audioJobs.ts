@@ -183,10 +183,17 @@ export function startAudioJob(jobId: string): void {
                 },
             });
             const result = await runner!(job);
+            const latest = jobs.get(jobId);
+            const tracks = (latest?.tracks || []).map((track) =>
+                track.stage === "skipped"
+                    ? track
+                    : { ...track, stage: "done" as const, percent: 100 },
+            );
             await updateJob(jobId, {
                 status: "ready",
                 result,
                 error: undefined,
+                tracks,
                 progress: {
                     phase: "ready",
                     percent: 100,

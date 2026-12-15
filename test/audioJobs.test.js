@@ -12,6 +12,8 @@ const {
     audioJobPublicView,
     loadAudioJobs,
     resetAudioJobsForTests,
+    setAudioJobTracks,
+    updateAudioJobProgress,
 } = require("../dist/audio/audioJobs");
 
 describe("audio bake jobs", () => {
@@ -52,6 +54,37 @@ describe("audio bake jobs", () => {
         assert.equal(view.statusUrl, `/albums/jobs/${job.jobId}`);
         assert.equal(view.progress.percent, 100);
         assert.equal(view.progress.phase, "ready");
+    });
+
+    it("marks leftover join tracks done when the bake becomes ready", async () => {
+        resetAudioJobsForTests();
+        configureAudioJobs({
+            runner: async (job) => {
+                await setAudioJobTracks(job.jobId, [
+                    { itemId: "t1", name: "One", artist: "A", stage: "done", percent: 100 },
+                    { itemId: "t2", name: "Two", artist: "A", stage: "joining", percent: 94 },
+                    { itemId: "t3", name: "Skip", artist: "A", stage: "skipped", percent: 100 },
+                ]);
+                await updateAudioJobProgress(job.jobId, {
+                    phase: "join",
+                    percent: 97,
+                    label: "Joining track 2 of 2: Two · 94%",
+                });
+                return { proxyId: "cap-ready-tracks", filePath: "/tmp/fake.mp4" };
+            },
+        });
+        const job = createAudioJob({ albumId: "alb-ready-tracks", ttlMs: 1000 });
+        startAudioJob(job.jobId);
+        const deadline = Date.now() + 2000;
+        let cur = getAudioJob(job.jobId);
+        while (cur && cur.status !== "ready" && cur.status !== "failed" && Date.now() < deadline) {
+            await new Promise((r) => setTimeout(r, 20));
+            cur = getAudioJob(job.jobId);
+        }
+        assert.equal(cur.status, "ready");
+        const stages = (cur.tracks || []).map((t) => t.stage);
+        assert.deepEqual(stages, ["done", "done", "skipped"]);
+        assert.equal(cur.tracks[1].percent, 100);
     });
 
     it("marks the job failed when the runner throws", async () => {
