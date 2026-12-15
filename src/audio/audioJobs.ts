@@ -4,6 +4,26 @@ import path from "path";
 
 export type AudioJobStatus = "queued" | "baking" | "ready" | "failed";
 
+export type AudioJobPhase = "queued" | "prepare" | "join" | "ready" | "failed";
+
+export type AudioTrackStage =
+    | "waiting"
+    | "downloading"
+    | "checking"
+    | "normalizing"
+    | "ready"
+    | "skipped"
+    | "joining"
+    | "done";
+
+export interface AudioJobProgress {
+    phase: AudioJobPhase;
+    percent: number;
+    label: string;
+    current?: number;
+    total?: number;
+}
+
 export interface AudioJobResult {
     proxyId: string;
     filePath: string;
@@ -14,6 +34,8 @@ export interface AudioJobTrack {
     itemId: string;
     name: string | null;
     artist: string | null;
+    stage?: AudioTrackStage;
+    percent?: number;
 }
 
 export interface AudioJobRecord {
@@ -26,6 +48,7 @@ export interface AudioJobRecord {
     error?: string;
     result?: AudioJobResult;
     tracks?: AudioJobTrack[];
+    progress?: AudioJobProgress;
 }
 
 type AudioRunner = (job: AudioJobRecord) => Promise<AudioJobResult>;
@@ -110,6 +133,11 @@ export function createAudioJob(opts: { albumId: string; ttlMs: number }): AudioJ
         status: "queued",
         createdAt: now,
         updatedAt: now,
+        progress: {
+            phase: "queued",
+            percent: 0,
+            label: "Queued",
+        },
     };
     jobs.set(job.jobId, job);
     void persist();
@@ -145,16 +173,59 @@ export function startAudioJob(jobId: string): void {
 
     void (async () => {
         try {
-            await updateJob(jobId, { status: "baking", error: undefined });
+            await updateJob(jobId, {
+                status: "baking",
+                error: undefined,
+                progress: {
+                    phase: "prepare",
+                    percent: 1,
+                    label: "Starting bake",
+                },
+            });
             const result = await runner!(job);
-            await updateJob(jobId, { status: "ready", result, error: undefined });
+            const latest = jobs.get(jobId);
+            const tracks = (latest?.tracks || []).map((track) =>
+                track.stage === "skipped"
+                    ? track
+                    : { ...track, stage: "done" as const, percent: 100 },
+            );
+            await updateJob(jobId, {
+                status: "ready",
+                result,
+                error: undefined,
+                tracks,
+                progress: {
+                    phase: "ready",
+                    percent: 100,
+                    label: "Ready",
+                },
+            });
             console.log(`Album bake ready job=${jobId} proxy=${result.proxyId}`);
         } catch (err) {
             const message = err instanceof Error ? err.message : "Album bake failed";
             console.error(`Album bake failed job=${jobId}:`, err);
-            await updateJob(jobId, { status: "failed", error: message });
+            await updateJob(jobId, {
+                status: "failed",
+                error: message,
+                progress: {
+                    phase: "failed",
+                    percent: 0,
+                    label: message,
+                },
+            });
         }
     })();
+}
+
+export async function updateAudioJobProgress(
+    jobId: string,
+    progress: AudioJobProgress,
+    tracks?: AudioJobTrack[],
+): Promise<AudioJobRecord | undefined> {
+    const cur = jobs.get(jobId);
+    if (!cur) return undefined;
+    if (cur.status === "ready" || cur.status === "failed") return cur;
+    return updateJob(jobId, tracks ? { progress, tracks } : { progress });
 }
 
 export function audioJobPublicView(job: AudioJobRecord) {
@@ -169,5 +240,10 @@ export function audioJobPublicView(job: AudioJobRecord) {
         expiresAt: job.result?.expiresAt,
         statusUrl: `/albums/jobs/${job.jobId}`,
         tracks: job.tracks || [],
+        progress: job.progress || {
+            phase: job.status === "ready" ? "ready" : job.status === "failed" ? "failed" : "queued",
+            percent: job.status === "ready" ? 100 : 0,
+            label: job.status === "ready" ? "Ready" : job.status === "failed" ? job.error || "Failed" : "Queued",
+        },
     };
 }

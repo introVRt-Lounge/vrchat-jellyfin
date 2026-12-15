@@ -3,12 +3,13 @@
  * VRChat Unity players accept that container; they do not play MP3 URLs.
  */
 
-import { execFile } from "child_process";
+import { execFile, spawn } from "child_process";
 import { mkdir, writeFile } from "fs/promises";
 import path from "path";
 import { promisify } from "util";
 import ffmpegPath from "ffmpeg-static";
 import ffprobe from "ffprobe-static";
+import { encodePercent, parseFfmpegProgressLine, trackAtTime } from "./ffmpegProgress";
 
 const execFileAsync = promisify(execFile);
 
@@ -75,6 +76,9 @@ export function buildAlbumBakeArgs(opts: {
         "-shortest",
         "-movflags",
         "+faststart",
+        "-progress",
+        "pipe:1",
+        "-nostats",
         opts.outputPath,
     ];
 }
@@ -138,12 +142,40 @@ export async function probeTrackSilence(filePath: string): Promise<{
     };
 }
 
+export async function probeTrackDurationMs(filePath: string): Promise<number> {
+    try {
+        const probed = await execFileAsync(ffprobeBinary(), [
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            filePath,
+        ]);
+        const sec = Number(String(probed.stdout || "").trim());
+        if (Number.isFinite(sec) && sec > 0) return Math.round(sec * 1000);
+    } catch {
+        return 0;
+    }
+    return 0;
+}
+
 export async function bakeAlbumMp4(opts: {
     imagePath: string;
     trackPaths: string[];
     outputPath: string;
     audioBitrate: number;
     workDir?: string;
+    durationsMs?: number[];
+    onProgress?: (info: {
+        percent: number;
+        outTimeMs: number;
+        durationMs: number;
+        trackIndex: number;
+        trackPercent: number;
+        label: string;
+    }) => void;
 }): Promise<void> {
     if (!opts.trackPaths.length) {
         throw new Error("Album has no tracks to bake");
@@ -152,18 +184,62 @@ export async function bakeAlbumMp4(opts: {
     await mkdir(workDir, { recursive: true });
     const concatListPath = path.join(workDir, "tracks.txt");
     await writeFile(concatListPath, buildConcatList(opts.trackPaths), "utf8");
+    const durationsMs = opts.durationsMs && opts.durationsMs.length === opts.trackPaths.length
+        ? opts.durationsMs
+        : await Promise.all(opts.trackPaths.map((p) => probeTrackDurationMs(p)));
+    const durationMs = durationsMs.reduce((sum, n) => sum + (n > 0 ? n : 0), 0);
     const args = buildAlbumBakeArgs({
         imagePath: opts.imagePath,
         concatListPath,
         outputPath: opts.outputPath,
         audioBitrate: opts.audioBitrate,
     });
-    try {
-        await execFileAsync(ffmpegBinary(), args, { maxBuffer: 20 * 1024 * 1024 });
-    } catch (err) {
-        const detail = err instanceof Error ? err.message : String(err);
-        throw new Error(`Album bake failed: ${detail}`);
-    }
+    await new Promise<void>((resolve, reject) => {
+        const child = spawn(ffmpegBinary(), args, { stdio: ["ignore", "pipe", "pipe"] });
+        let stderr = "";
+        let buf = "";
+        child.stdout?.on("data", (chunk: Buffer) => {
+            buf += chunk.toString("utf8");
+            const lines = buf.split(/\r?\n/);
+            buf = lines.pop() || "";
+            for (const line of lines) {
+                const tick = parseFfmpegProgressLine(line);
+                if (!tick || tick.outTimeMs == null) continue;
+                const percent = encodePercent(tick.outTimeMs, durationMs);
+                const at = trackAtTime(durationsMs, tick.outTimeMs);
+                opts.onProgress?.({
+                    percent,
+                    outTimeMs: tick.outTimeMs,
+                    durationMs,
+                    trackIndex: at.index,
+                    trackPercent: at.trackPercent,
+                    label: `Joining track ${at.index + 1} of ${opts.trackPaths.length}`,
+                });
+            }
+        });
+        child.stderr?.on("data", (chunk: Buffer) => {
+            stderr += chunk.toString("utf8");
+            if (stderr.length > 8000) stderr = stderr.slice(-8000);
+        });
+        child.on("error", (err) => {
+            reject(new Error(`Album bake failed: ${err.message}`));
+        });
+        child.on("close", (code) => {
+            if (code === 0) {
+                opts.onProgress?.({
+                    percent: 99,
+                    outTimeMs: durationMs,
+                    durationMs,
+                    trackIndex: Math.max(0, opts.trackPaths.length - 1),
+                    trackPercent: 100,
+                    label: "Finishing MP4",
+                });
+                resolve();
+                return;
+            }
+            reject(new Error(`Album bake failed: ffmpeg exited ${code}${stderr ? `: ${stderr.trim()}` : ""}`));
+        });
+    });
 }
 
 /** Solid fallback cover when the album has no Primary image. */

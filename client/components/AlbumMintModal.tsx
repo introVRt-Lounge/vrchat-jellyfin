@@ -8,6 +8,7 @@ import {
   Button,
   Select,
   SelectItem,
+  Progress,
 } from '@heroui/react';
 import { fetchUiConfig, type StreamDurationOption } from '../uiConfig';
 
@@ -20,6 +21,40 @@ interface AlbumMintModalProps {
   streamPath?: string;
   heading?: string;
   previewPath?: string;
+}
+
+type BakeTrack = {
+  itemId: string;
+  name: string | null;
+  artist: string | null;
+  stage?: string;
+  percent?: number;
+};
+
+type BakeProgress = {
+  phase?: string;
+  percent?: number;
+  label?: string;
+};
+
+const STAGE_LABEL: Record<string, string> = {
+  waiting: 'Waiting',
+  downloading: 'Downloading',
+  checking: 'Checking audio',
+  normalizing: 'Normalizing',
+  ready: 'Ready to join',
+  skipped: 'Skipped silence',
+  joining: 'Joining',
+  done: 'Joined',
+};
+
+function stageLabel(track: BakeTrack): string {
+  const stage = track.stage || 'waiting';
+  const base = STAGE_LABEL[stage] || stage;
+  if (stage === 'joining' && typeof track.percent === 'number') {
+    return `${base} ${Math.max(0, Math.min(100, Math.round(track.percent)))}%`;
+  }
+  return base;
 }
 
 function AlbumMintModal({
@@ -37,13 +72,13 @@ function AlbumMintModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [progress, setProgress] = useState<string | null>(null);
+  const [progress, setProgress] = useState<BakeProgress | null>(null);
   const [durations, setDurations] = useState<StreamDurationOption[]>([
     { id: '24h', label: '24 hours', hours: 24, extended: false },
   ]);
   const [ttlHours, setTtlHours] = useState(24);
   const [extendedGated, setExtendedGated] = useState(false);
-  const [mixTracks, setMixTracks] = useState<Array<{ itemId: string; name: string | null; artist: string | null }>>([]);
+  const [mixTracks, setMixTracks] = useState<BakeTrack[]>([]);
   const [mixSeed, setMixSeed] = useState('');
   const [mixCount, setMixCount] = useState(20);
   const [mixCanExtend, setMixCanExtend] = useState(false);
@@ -118,7 +153,7 @@ function AlbumMintModal({
   const handleBake = async () => {
     setLoading(true);
     setError(null);
-    setProgress('Starting album bake…');
+    setProgress({ phase: 'queued', percent: 0, label: 'Starting album bake…' });
     try {
       const response = await fetch(streamPath || `/albums/${albumId}/stream`, {
         method: 'POST',
@@ -141,29 +176,42 @@ function AlbumMintModal({
       const deadline = Date.now() + 60 * 60 * 1000;
       while (Date.now() < deadline) {
         const status = typeof data.status === 'string' ? data.status : '';
-        if (status === 'ready' && typeof data.proxyId === 'string') break;
+        if (status === 'ready' && typeof data.proxyId === 'string') {
+          if (Array.isArray(data.tracks)) {
+            setMixTracks(data.tracks as BakeTrack[]);
+          }
+          break;
+        }
         if (status === 'failed') {
           throw new Error(
             (typeof data.error === 'string' && data.error) || 'Album bake failed',
           );
         }
-        setProgress(
-          status === 'baking'
-            ? 'Joining tracks into one MP4… wait until this says Ready before pasting.'
-            : 'Queued…',
-        );
-        await new Promise((r) => setTimeout(r, 1500));
+        const rawProgress = data.progress;
+        if (rawProgress && typeof rawProgress === 'object') {
+          const p = rawProgress as BakeProgress;
+          setProgress({
+            phase: typeof p.phase === 'string' ? p.phase : status,
+            percent: typeof p.percent === 'number' ? p.percent : 0,
+            label: typeof p.label === 'string' ? p.label : 'Working…',
+          });
+        } else {
+          setProgress({
+            phase: status,
+            percent: status === 'baking' ? 5 : 0,
+            label: status === 'baking' ? 'Preparing tracks for the MP4…' : 'Queued…',
+          });
+        }
+        if (Array.isArray(data.tracks)) {
+          setMixTracks(data.tracks as BakeTrack[]);
+        }
+        await new Promise((r) => setTimeout(r, 800));
         const poll = await fetch(statusUrl);
         data = (await poll.json().catch(() => ({}))) as Record<string, unknown>;
         if (!poll.ok) {
           throw new Error(
             (typeof data.error === 'string' && data.error) ||
               `Album bake status failed: ${poll.status}`,
-          );
-        }
-        if (Array.isArray(data.tracks)) {
-          setMixTracks(
-            data.tracks as Array<{ itemId: string; name: string | null; artist: string | null }>,
           );
         }
       }
@@ -173,11 +221,18 @@ function AlbumMintModal({
       const url = `${window.location.origin}/v/${data.proxyId}`;
       setGeneratedUrl(url);
       setExpiresAt(typeof data.expiresAt === 'string' ? data.expiresAt : null);
-      setProgress(null);
+      setProgress({ phase: 'ready', percent: 100, label: 'Ready' });
+      if (Array.isArray(data.tracks)) {
+        setMixTracks(data.tracks as BakeTrack[]);
+      }
       if (navigator.clipboard) {
-        await navigator.clipboard.writeText(url);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 3000);
+        try {
+          await navigator.clipboard.writeText(url);
+          setCopied(true);
+          setTimeout(() => setCopied(false), 3000);
+        } catch {
+          // Keep the minted URL on screen when the clipboard is blocked.
+        }
       }
     } catch (err) {
       console.error('Album mint failed:', err);
@@ -199,11 +254,19 @@ function AlbumMintModal({
             The headset gets one URL, the same paste flow as movies.
           </p>
           {mixTracks.length > 0 && (
-            <ol className="max-h-48 overflow-auto text-sm text-gray-300 list-decimal pl-5">
-              {mixTracks.map((track) => (
-                <li key={track.itemId}>
-                  {track.artist ? `${track.artist} - ` : ''}
-                  {track.name || 'Untitled'}
+            <ol className="max-h-56 overflow-auto text-sm text-gray-300 space-y-1">
+              {mixTracks.map((track, index) => (
+                <li
+                  key={track.itemId}
+                  className={`flex items-start justify-between gap-3 rounded px-2 py-1 ${
+                    track.stage === 'joining' ? 'bg-blue-950/60 text-blue-100' : ''
+                  }`}
+                >
+                  <span>
+                    {index + 1}. {track.artist ? `${track.artist} - ` : ''}
+                    {track.name || 'Untitled'}
+                  </span>
+                  <span className="shrink-0 text-xs text-gray-400">{stageLabel(track)}</span>
                 </li>
               ))}
             </ol>
@@ -234,7 +297,17 @@ function AlbumMintModal({
               </SelectItem>
             ))}
           </Select>
-          {progress && <p className="text-sm text-blue-300">{progress}</p>}
+          {progress && (
+            <div className="space-y-2">
+              <Progress
+                aria-label="Bake progress"
+                value={Math.max(0, Math.min(100, progress?.percent ?? 0))}
+                color="primary"
+                showValueLabel
+              />
+              <p className="text-sm text-blue-300">{progress?.label}</p>
+            </div>
+          )}
           {error && (
             <p className="text-sm text-red-400" role="alert">
               {error}
