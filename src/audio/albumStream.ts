@@ -11,8 +11,15 @@ import fetch from "node-fetch";
 import { client } from "../jellyfin";
 import { withJellyfinAuthRetry } from "../jellyfin/authRetry";
 import ProxyManager from "../jellyfin/proxy/proxyManager";
-import { bakeAlbumMp4, normalizeTrackAudio, probeTrackSilence, writeFallbackCover } from "./albumBake";
-import { setAudioJobTracks, type AudioJobRecord, type AudioJobResult } from "./audioJobs";
+import { bakeAlbumMp4, normalizeTrackAudio, probeTrackDurationMs, probeTrackSilence, writeFallbackCover } from "./albumBake";
+import {
+    setAudioJobTracks,
+    updateAudioJobProgress,
+    type AudioJobRecord,
+    type AudioJobResult,
+    type AudioJobTrack,
+} from "./audioJobs";
+import { preparePercent } from "./ffmpegProgress";
 import { isMostlySilent, parseMixBakeKey, type MixTrack } from "./listenMix";
 import { buildAlbumListenMix } from "./listenMixBuild";
 import type { AlbumTrack } from "../jellyfin/albumCatalog";
@@ -81,9 +88,30 @@ async function resolveBakeSource(bakeKey: string): Promise<{
     };
 }
 
+function trackRows(tracks: MixTrack[], stages: Array<Pick<AudioJobTrack, "stage" | "percent">>): AudioJobTrack[] {
+    return tracks.map((track, i) => ({
+        itemId: track.itemId,
+        name: track.name,
+        artist: track.artist,
+        stage: stages[i]?.stage || "waiting",
+        percent: stages[i]?.percent ?? 0,
+    }));
+}
+
 export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResult> {
     const source = await resolveBakeSource(job.albumId);
-    await setAudioJobTracks(job.jobId, source.tracks);
+    const stages: Array<Pick<AudioJobTrack, "stage" | "percent">> = source.tracks.map(() => ({
+        stage: "waiting",
+        percent: 0,
+    }));
+    await setAudioJobTracks(job.jobId, trackRows(source.tracks, stages));
+    await updateAudioJobProgress(job.jobId, {
+        phase: "prepare",
+        percent: 1,
+        label: "Fetching cover art",
+        current: 0,
+        total: source.tracks.length,
+    });
 
     const bakeRoot = audioBakeDir();
     const workDir = path.join(bakeRoot, job.jobId);
@@ -103,27 +131,117 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
 
         const kept: MixTrack[] = [];
         const trackPaths: string[] = [];
-        for (let i = 0; i < source.tracks.length; i++) {
+        const durationsMs: number[] = [];
+        const total = source.tracks.length;
+        for (let i = 0; i < total; i++) {
             const track = source.tracks[i];
             const raw = path.join(workDir, `raw-${String(i + 1).padStart(3, "0")}`);
             const dest = path.join(workDir, `track-${String(i + 1).padStart(3, "0")}.wav`);
+            stages[i] = { stage: "downloading", percent: 10 };
+            await updateAudioJobProgress(
+                job.jobId,
+                {
+                    phase: "prepare",
+                    percent: preparePercent(i, total),
+                    label: `Downloading track ${i + 1} of ${total}: ${track.name || "Untitled"}`,
+                    current: i + 1,
+                    total,
+                },
+                trackRows(source.tracks, stages),
+            );
             await downloadToFile(() => client.buildStaticAudioUrl(track.itemId), raw);
+            stages[i] = { stage: "checking", percent: 40 };
+            await updateAudioJobProgress(
+                job.jobId,
+                {
+                    phase: "prepare",
+                    percent: preparePercent(i + 0.4, total),
+                    label: `Checking track ${i + 1} of ${total}: ${track.name || "Untitled"}`,
+                    current: i + 1,
+                    total,
+                },
+                trackRows(source.tracks, stages),
+            );
             const silence = await probeTrackSilence(raw);
-            if (isMostlySilent(silence)) continue;
+            if (isMostlySilent(silence)) {
+                stages[i] = { stage: "skipped", percent: 100 };
+                await updateAudioJobProgress(
+                    job.jobId,
+                    {
+                        phase: "prepare",
+                        percent: preparePercent(i + 1, total),
+                        label: `Skipped silent track ${i + 1} of ${total}`,
+                        current: i + 1,
+                        total,
+                    },
+                    trackRows(source.tracks, stages),
+                );
+                continue;
+            }
+            stages[i] = { stage: "normalizing", percent: 70 };
+            await updateAudioJobProgress(
+                job.jobId,
+                {
+                    phase: "prepare",
+                    percent: preparePercent(i + 0.7, total),
+                    label: `Normalizing track ${i + 1} of ${total}: ${track.name || "Untitled"}`,
+                    current: i + 1,
+                    total,
+                },
+                trackRows(source.tracks, stages),
+            );
             await normalizeTrackAudio(raw, dest);
+            const durationMs = (await probeTrackDurationMs(dest)) || Math.round((silence.durationSec || 1) * 1000);
+            stages[i] = { stage: "ready", percent: 100 };
             kept.push(track);
             trackPaths.push(dest);
+            durationsMs.push(durationMs);
+            await updateAudioJobProgress(
+                job.jobId,
+                {
+                    phase: "prepare",
+                    percent: preparePercent(i + 1, total),
+                    label: `Prepared track ${i + 1} of ${total}: ${track.name || "Untitled"}`,
+                    current: i + 1,
+                    total,
+                },
+                trackRows(source.tracks, stages),
+            );
         }
         if (!trackPaths.length) throw new Error("Every mix track was silent or unreadable");
-        await setAudioJobTracks(job.jobId, kept);
+        await setAudioJobTracks(job.jobId, trackRows(kept, kept.map(() => ({ stage: "ready", percent: 100 }))));
 
         const outputPath = path.join(bakeRoot, `${job.jobId}.mp4`);
+        let lastJoinUpdate = 0;
         await bakeAlbumMp4({
             imagePath: coverPath,
             trackPaths,
             outputPath,
             audioBitrate: audioBitrate(),
             workDir,
+            durationsMs,
+            onProgress: (info) => {
+                const now = Date.now();
+                if (now - lastJoinUpdate < 400 && info.percent < 99) return;
+                lastJoinUpdate = now;
+                const joinStages = kept.map((_, idx) => {
+                    if (idx < info.trackIndex) return { stage: "done" as const, percent: 100 };
+                    if (idx === info.trackIndex) return { stage: "joining" as const, percent: info.trackPercent };
+                    return { stage: "ready" as const, percent: 100 };
+                });
+                const current = kept[info.trackIndex];
+                void updateAudioJobProgress(
+                    job.jobId,
+                    {
+                        phase: "join",
+                        percent: info.percent,
+                        label: `Joining track ${info.trackIndex + 1} of ${kept.length}: ${current?.name || "Untitled"} · ${info.trackPercent}%`,
+                        current: info.trackIndex + 1,
+                        total: kept.length,
+                    },
+                    trackRows(kept, joinStages),
+                );
+            },
         });
 
         const proxy = ProxyManager.createProxy(

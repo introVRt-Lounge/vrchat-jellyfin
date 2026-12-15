@@ -97,12 +97,17 @@ describe("bakeAlbumMp4", () => {
             b,
         ]);
 
+        const ticks = [];
         await bakeAlbumMp4({
             imagePath: cover,
             trackPaths: [a, b],
             outputPath: out,
             audioBitrate: 128000,
+            onProgress: (info) => ticks.push(info),
         });
+        assert.ok(ticks.length > 0);
+        assert.ok(ticks.some((tick) => tick.trackIndex === 0 || tick.trackIndex === 1));
+        assert.ok(ticks.every((tick) => tick.percent >= 50 && tick.percent <= 99));
 
         const info = await stat(out);
         assert.ok(info.size > 1000);

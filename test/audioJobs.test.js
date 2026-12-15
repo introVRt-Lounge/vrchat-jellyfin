@@ -50,6 +50,8 @@ describe("audio bake jobs", () => {
         const view = audioJobPublicView(cur);
         assert.equal(view.proxyId, "cap-alb1");
         assert.equal(view.statusUrl, `/albums/jobs/${job.jobId}`);
+        assert.equal(view.progress.percent, 100);
+        assert.equal(view.progress.phase, "ready");
     });
 
     it("marks the job failed when the runner throws", async () => {
