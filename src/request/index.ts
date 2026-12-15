@@ -13,7 +13,11 @@ import type express from "express";
 
 export { buildMovieRequestFeatureConfig } from "./featureConfig";
 export { buildAlbumRequestFeatureConfig } from "./albumFeatureConfig";
-export { identityFromAccessJwt, identityFromRequestHeaders } from "./accessIdentity";
+export {
+    identityFromAccessJwt,
+    identityFromRequest,
+    identityFromRequestHeaders,
+} from "./accessIdentity";
 
 export function initMovieRequests(app: express.Express): { stop: () => void } {
     const feature = buildMovieRequestFeatureConfig();

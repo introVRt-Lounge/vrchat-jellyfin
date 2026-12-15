@@ -1,5 +1,5 @@
 import express from "express";
-import { identityFromRequestHeaders } from "../request/accessIdentity";
+import { identityFromRequest } from "../request/accessIdentity";
 import { youtubeAcquireEnabled, youtubePasteEnabled } from "./youtubePaste";
 import { searchYoutube } from "./youtubeSearch";
 import { startYoutubeAcquire } from "./youtubeAcquire";
@@ -17,9 +17,7 @@ export function mountYoutubeRoutes(app: express.Express): void {
             res.status(503).json({ error: "YouTube paste is off." });
             return;
         }
-        const identity = identityFromRequestHeaders({
-            get: (n) => req.header(n) || undefined,
-        });
+        const identity = await identityFromRequest(req);
         if (!identity) {
             res.status(401).json({
                 error: "Could not identify Discord user. Sign in via Discord Access (OIDC claim id required).",
@@ -48,9 +46,7 @@ export function mountYoutubeRoutes(app: express.Express): void {
             res.status(503).json({ error: "YouTube acquire is not configured." });
             return;
         }
-        const identity = identityFromRequestHeaders({
-            get: (n) => req.header(n) || undefined,
-        });
+        const identity = await identityFromRequest(req);
         if (!identity) {
             res.status(401).json({
                 error: "Could not identify Discord user. Sign in via Discord Access (OIDC claim id required).",
@@ -70,10 +66,8 @@ export function mountYoutubeRoutes(app: express.Express): void {
         }
     });
 
-    app.get("/api/youtube/jobs/:jobId", (req, res) => {
-        const identity = identityFromRequestHeaders({
-            get: (n) => req.header(n) || undefined,
-        });
+    app.get("/api/youtube/jobs/:jobId", async (req, res) => {
+        const identity = await identityFromRequest(req);
         if (!identity) {
             res.status(401).json({
                 error: "Could not identify Discord user. Sign in via Discord Access (OIDC claim id required).",

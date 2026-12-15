@@ -34,7 +34,7 @@ Secrets stay in the estate env file. Do not commit them. Do not put the acquisit
 
 ## Identity
 
-Requester Discord snowflake comes from the Cloudflare Access JWT claim `custom.id`. Without it, lookup/request return 401.
+Requester Discord snowflake comes from the Cloudflare Access JWT claim `custom.id`, the `CF_Authorization` cookie, or `/cdn-cgi/access/get-identity` when Access trims custom JWT claims. Without a snowflake, lookup/request return 401.
 
 ## Auth lifecycle
 

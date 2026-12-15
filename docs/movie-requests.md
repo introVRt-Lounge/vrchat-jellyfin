@@ -31,7 +31,7 @@ Secrets must not be committed. On this estate they live in `~/.config/vrchat-jel
 
 ## Identity
 
-Requester Discord snowflake comes from Cloudflare Access JWT claim `custom.id` (Erisa Discord OIDC — add `id` under OIDC Claims on the IdP). Without it, lookup/request return 401.
+Requester Discord snowflake comes from Cloudflare Access JWT claim `custom.id`, the `CF_Authorization` cookie, or `/cdn-cgi/access/get-identity` when Access trims custom JWT claims (Erisa Discord OIDC — add `id` under OIDC Claims on the IdP). Without a snowflake, lookup/request return 401.
 
 ## Auth lifecycle
 
