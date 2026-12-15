@@ -222,6 +222,9 @@ export async function updateAudioJobProgress(
     progress: AudioJobProgress,
     tracks?: AudioJobTrack[],
 ): Promise<AudioJobRecord | undefined> {
+    const cur = jobs.get(jobId);
+    if (!cur) return undefined;
+    if (cur.status === "ready" || cur.status === "failed") return cur;
     return updateJob(jobId, tracks ? { progress, tracks } : { progress });
 }
 

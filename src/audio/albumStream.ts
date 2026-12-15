@@ -19,7 +19,7 @@ import {
     type AudioJobResult,
     type AudioJobTrack,
 } from "./audioJobs";
-import { preparePercent } from "./ffmpegProgress";
+import { joinProgressTracks, preparePercent } from "./ffmpegProgress";
 import { isMostlySilent, parseMixBakeKey, type MixTrack } from "./listenMix";
 import { buildAlbumListenMix } from "./listenMixBuild";
 import type { AlbumTrack } from "../jellyfin/albumCatalog";
@@ -130,6 +130,7 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
         }
 
         const kept: MixTrack[] = [];
+        const keptSourceIndexes: number[] = [];
         const trackPaths: string[] = [];
         const durationsMs: number[] = [];
         const total = source.tracks.length;
@@ -194,6 +195,7 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
             const durationMs = (await probeTrackDurationMs(dest)) || Math.round((silence.durationSec || 1) * 1000);
             stages[i] = { stage: "ready", percent: 100 };
             kept.push(track);
+            keptSourceIndexes.push(i);
             trackPaths.push(dest);
             durationsMs.push(durationMs);
             await updateAudioJobProgress(
@@ -209,10 +211,14 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
             );
         }
         if (!trackPaths.length) throw new Error("Every mix track was silent or unreadable");
-        await setAudioJobTracks(job.jobId, trackRows(kept, kept.map(() => ({ stage: "ready", percent: 100 }))));
+        await setAudioJobTracks(
+            job.jobId,
+            joinProgressTracks(source.tracks, keptSourceIndexes, { trackIndex: 0, trackPercent: 0 }),
+        );
 
         const outputPath = path.join(bakeRoot, `${job.jobId}.mp4`);
         let lastJoinUpdate = 0;
+        let joinWrite = Promise.resolve();
         await bakeAlbumMp4({
             imagePath: coverPath,
             trackPaths,
@@ -224,25 +230,24 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
                 const now = Date.now();
                 if (now - lastJoinUpdate < 400 && info.percent < 99) return;
                 lastJoinUpdate = now;
-                const joinStages = kept.map((_, idx) => {
-                    if (idx < info.trackIndex) return { stage: "done" as const, percent: 100 };
-                    if (idx === info.trackIndex) return { stage: "joining" as const, percent: info.trackPercent };
-                    return { stage: "ready" as const, percent: 100 };
-                });
                 const current = kept[info.trackIndex];
-                void updateAudioJobProgress(
-                    job.jobId,
-                    {
-                        phase: "join",
-                        percent: info.percent,
-                        label: `Joining track ${info.trackIndex + 1} of ${kept.length}: ${current?.name || "Untitled"} · ${info.trackPercent}%`,
-                        current: info.trackIndex + 1,
-                        total: kept.length,
-                    },
-                    trackRows(kept, joinStages),
-                );
+                const sourceIndex = keptSourceIndexes[info.trackIndex] ?? info.trackIndex;
+                joinWrite = joinWrite.then(() =>
+                    updateAudioJobProgress(
+                        job.jobId,
+                        {
+                            phase: "join",
+                            percent: info.percent,
+                            label: `Joining track ${sourceIndex + 1} of ${source.tracks.length}: ${current?.name || "Untitled"} · ${info.trackPercent}%`,
+                            current: sourceIndex + 1,
+                            total: source.tracks.length,
+                        },
+                        joinProgressTracks(source.tracks, keptSourceIndexes, info),
+                    ),
+                ).then(() => undefined);
             },
         });
+        await joinWrite;
 
         const proxy = ProxyManager.createProxy(
             job.albumId,

@@ -69,3 +69,35 @@ export function trackAtTime(
     }
     return { index: durationsMs.length - 1, trackPercent: 100 };
 }
+
+export function joinProgressTracks(
+    tracks: Array<{ itemId: string; name: string | null; artist: string | null }>,
+    keptSourceIndexes: number[],
+    info: { trackIndex: number; trackPercent: number },
+): Array<{
+    itemId: string;
+    name: string | null;
+    artist: string | null;
+    stage: "done" | "joining" | "ready" | "skipped";
+    percent: number;
+}> {
+    const kept = new Set(keptSourceIndexes);
+    const currentSource = keptSourceIndexes[info.trackIndex];
+    return tracks.map((track, sourceIndex) => {
+        if (!kept.has(sourceIndex)) {
+            return { ...track, stage: "skipped" as const, percent: 100 };
+        }
+        const keptIndex = keptSourceIndexes.indexOf(sourceIndex);
+        if (keptIndex < info.trackIndex) {
+            return { ...track, stage: "done" as const, percent: 100 };
+        }
+        if (sourceIndex === currentSource) {
+            return {
+                ...track,
+                stage: "joining" as const,
+                percent: Math.max(0, Math.min(100, Math.round(info.trackPercent))),
+            };
+        }
+        return { ...track, stage: "ready" as const, percent: 100 };
+    });
+}

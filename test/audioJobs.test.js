@@ -87,6 +87,34 @@ describe("audio bake jobs", () => {
         assert.equal(cur.tracks[1].percent, 100);
     });
 
+    it("ignores late join progress after the job is ready", async () => {
+        resetAudioJobsForTests();
+        configureAudioJobs({
+            runner: async () => ({ proxyId: "cap-late", filePath: "/tmp/fake.mp4" }),
+        });
+        const job = createAudioJob({ albumId: "alb-late", ttlMs: 1000 });
+        startAudioJob(job.jobId);
+        const deadline = Date.now() + 2000;
+        let cur = getAudioJob(job.jobId);
+        while (cur && cur.status !== "ready" && cur.status !== "failed" && Date.now() < deadline) {
+            await new Promise((r) => setTimeout(r, 20));
+            cur = getAudioJob(job.jobId);
+        }
+        assert.equal(cur.status, "ready");
+        await updateAudioJobProgress(job.jobId, {
+            phase: "join",
+            percent: 88,
+            label: "Joining track 1 of 1: Late · 88%",
+        }, [
+            { itemId: "t1", name: "Late", artist: "A", stage: "joining", percent: 88 },
+        ]);
+        cur = getAudioJob(job.jobId);
+        assert.equal(cur.status, "ready");
+        assert.equal(cur.progress.phase, "ready");
+        assert.equal(cur.progress.percent, 100);
+        assert.equal((cur.tracks || [])[0]?.stage === "joining", false);
+    });
+
     it("marks the job failed when the runner throws", async () => {
         resetAudioJobsForTests();
         configureAudioJobs({
