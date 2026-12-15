@@ -46,6 +46,12 @@ import { existsSync } from "fs";
 const app = express();
 
 let jellyfinReady = false;
+let authLoopRunning = false;
+
+client.setAuthListener((ready) => {
+    jellyfinReady = ready;
+    if (!ready) void authenticateWithRetry();
+});
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
@@ -523,22 +529,28 @@ app.get("/v/:id", async (req, res) => {
 });
 
 async function authenticateWithRetry() {
+    if (authLoopRunning) return;
+    authLoopRunning = true;
     const maxAttempts = parseInt(process.env.JELLYFIN_AUTH_RETRIES || "30", 10);
     const delayMs = parseInt(process.env.JELLYFIN_AUTH_RETRY_MS || "5000", 10);
 
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-        const success = await client.authenticate();
-        if (success) {
-            jellyfinReady = true;
-            console.log("Jellyfin authentication ready");
-            return;
+    try {
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+            const success = await client.authenticate();
+            if (success) {
+                jellyfinReady = true;
+                console.log("Jellyfin authentication ready");
+                return;
+            }
+            console.error(
+                `Jellyfin auth failed (attempt ${attempt}/${maxAttempts}); retrying in ${delayMs}ms`,
+            );
+            await new Promise((r) => setTimeout(r, delayMs));
         }
-        console.error(
-            `Jellyfin auth failed (attempt ${attempt}/${maxAttempts}); retrying in ${delayMs}ms`,
-        );
-        await new Promise((r) => setTimeout(r, delayMs));
+        console.error("Jellyfin authentication exhausted retries; API routes will stay 503");
+    } finally {
+        authLoopRunning = false;
     }
-    console.error("Jellyfin authentication exhausted retries; API routes will stay 503");
 }
 
 /** Hard refresh / deep link into React Router (must be after all API routes). */

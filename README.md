@@ -108,6 +108,8 @@ docker-compose -f docker-compose.local.yml down
 
 This will build the image locally from your current code instead of pulling from the registry.
 
+Host `node dist/index.js` processes must set `JELLYFIN_DEVICE_ID` to something other than `jellyfin-vrchat`. Jellyfin logs out the previous token when the same user signs in again with that production device id. If a catalog call still gets 401, the server re-authenticates with the stored username and password and retries once.
+
 ## Installation (No Docker)
 
 Install Node.js and npm

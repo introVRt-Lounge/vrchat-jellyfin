@@ -9,8 +9,10 @@ import { ItemFields } from "@jellyfin/sdk/lib/generated-client/models/item-field
 import { BaseItemKind } from "@jellyfin/sdk/lib/generated-client/models/base-item-kind";
 import { ItemSortBy } from "@jellyfin/sdk/lib/models/api/item-sort-by";
 import { SortOrder } from "@jellyfin/sdk/lib/generated-client/models/sort-order";
+import axios from "axios";
 import fetch from "node-fetch";
 import { resolve } from "path";
+import { attachAxiosAuthRetry, withJellyfinAuthRetry } from "./authRetry";
 import { ProxyOptions, SubtitleMethod } from "./proxy/proxy";
 import {
     buildPublicImageUrl,
@@ -19,7 +21,7 @@ import {
 } from "./imageUrl";
 import { mapItemToListItem, mapSearchHintToListItem } from "./listItems";
 import { filterSeasonItems } from "./browseNav";
-import { resolveJellyfinDeviceId } from "./deviceId";
+import { assertSafeJellyfinDeviceId, resolveJellyfinDeviceId } from "./deviceId";
 import {
     mapAlbumItem,
     mapAlbumTrack,
@@ -47,6 +49,7 @@ export default class JellyfinClient {
 
     private _sdk: Jellyfin;
     private _api: Api;
+    private authListener?: (ready: boolean) => void;
 
     public userId?: string;
 
@@ -55,6 +58,7 @@ export default class JellyfinClient {
         this.serverUrl = serverUrl.replace(/\/+$/, "");
 
         const deviceId = resolveJellyfinDeviceId();
+        assertSafeJellyfinDeviceId(deviceId);
 
         this._sdk = new Jellyfin({
             clientInfo: {
@@ -67,7 +71,17 @@ export default class JellyfinClient {
             },
         });
 
-        this._api = this._sdk.createApi(this.serverUrl);
+        const axiosInstance = axios.create();
+        this._api = this._sdk.createApi(this.serverUrl, undefined, axiosInstance);
+        attachAxiosAuthRetry(
+            axiosInstance,
+            () => this.authenticate(),
+            () => this._api.authorizationHeader,
+        );
+    }
+
+    public setAuthListener(listener: (ready: boolean) => void) {
+        this.authListener = listener;
     }
 
     public get apiKey() {
@@ -78,9 +92,12 @@ export default class JellyfinClient {
         try {
             const auth = await this._api.authenticateUserByName(this.username, this.password);
             this.userId = auth.data.User?.Id;
-            return auth.status == 200;
+            const ready = auth.status == 200;
+            this.authListener?.(ready);
+            return ready;
         } catch (e) {
             console.error("Failed to authenticate with Jellyfin, check your username and password", e);
+            this.authListener?.(false);
             return false; // Return false instead of exiting
         }
     }
@@ -197,27 +214,36 @@ export default class JellyfinClient {
     }
 
     public async getVideoStream(itemId: string, options?: ProxyOptions) {
-        const streamUrl = this.buildVideoStreamUrl(itemId, options);
-        console.log(`Requesting video stream from ${streamUrl}`);
+        return withJellyfinAuthRetry(async () => {
+            const streamUrl = this.buildVideoStreamUrl(itemId, options);
+            console.log(`Requesting video stream from ${streamUrl.replace(/api_key=[^&]+/, "api_key=REDACTED")}`);
 
-        const response = await fetch(streamUrl, {
-            headers: {
-                "User-Agent": JellyfinClient.APP_NAME,
-            },
-        });
-
-        return response;
+            const response = await fetch(streamUrl, {
+                headers: {
+                    "User-Agent": JellyfinClient.APP_NAME,
+                },
+            });
+            if (response.status === 401) {
+                throw Object.assign(new Error("Jellyfin stream unauthorized"), { status: 401 });
+            }
+            return response;
+        }, () => this.authenticate());
     }
 
     // New method to fetch available subtitle streams
     public async getSubtitleStreams(itemId: string) {
-        const url = `${this.serverUrl}/Items/${itemId}?Fields=MediaStreams&api_key=${this.apiKey}`;
-        const response = await fetch(url, {
-            headers: {
-                "User-Agent": JellyfinClient.APP_NAME,
-            },
-        });
-        const data = await response.json();
+        const data = await withJellyfinAuthRetry(async () => {
+            const url = `${this.serverUrl}/Items/${itemId}?Fields=MediaStreams&api_key=${this.apiKey}`;
+            const response = await fetch(url, {
+                headers: {
+                    "User-Agent": JellyfinClient.APP_NAME,
+                },
+            });
+            if (response.status === 401) {
+                throw Object.assign(new Error("Jellyfin item unauthorized"), { status: 401 });
+            }
+            return response.json();
+        }, () => this.authenticate());
         const streams = Array.isArray(data?.MediaStreams) ? data.MediaStreams : [];
         return streams.filter((stream: { Type?: string }) => stream.Type === "Subtitle");
     }
