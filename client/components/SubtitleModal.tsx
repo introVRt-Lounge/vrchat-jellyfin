@@ -97,8 +97,11 @@ function SubtitleModal({
   const [loadingSubtitles, setLoadingSubtitles] = useState(false);
   const [fanoutProgress, setFanoutProgress] = useState<string | null>(null);
   const [watchTogether, setWatchTogether] = useState<{
-    joinUrl: string;
+    joinUrl: string | null;
     hostUrl: string;
+    sessionId: string;
+    joinReady: boolean;
+    prepareLabel?: string;
   } | null>(null);
   const [watchLoading, setWatchLoading] = useState(false);
 
@@ -369,14 +372,20 @@ function SubtitleModal({
       if (!response.ok) {
         throw new Error(data.error || `Watch Together failed: ${response.status}`);
       }
-      const joinUrl = `${window.location.origin}${data.joinPath}`;
       const hostUrl = `${window.location.origin}${data.hostPath}`;
-      setWatchTogether({ joinUrl, hostUrl });
-      if (navigator.clipboard) {
-        await navigator.clipboard.writeText(joinUrl);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 3000);
-      }
+      const sessionId = String(data.id || '');
+      const joinReady = Boolean(data.joinReady && data.joinPath);
+      setWatchTogether({
+        joinUrl: joinReady
+          ? `${window.location.origin}${data.joinPath}`
+          : null,
+        hostUrl,
+        sessionId,
+        joinReady,
+        prepareLabel: data.prepare?.label,
+      });
+      // Open host player immediately so they see the prepare pie; guest link waits.
+      window.open(hostUrl, '_blank');
     } catch (err) {
       console.error('Watch Together create failed:', err);
       setError(
@@ -386,6 +395,49 @@ function SubtitleModal({
       setWatchLoading(false);
     }
   };
+
+  // Poll until joinReady — guest URL is withheld while the bake is still unplayable.
+  useEffect(() => {
+    if (!watchTogether?.sessionId || watchTogether.joinReady) return;
+    let cancelled = false;
+    const tick = async () => {
+      try {
+        const res = await fetch(
+          `/api/watch-together/${encodeURIComponent(watchTogether.sessionId)}`,
+        );
+        if (!res.ok) return;
+        const data = await res.json();
+        if (cancelled) return;
+        const joinReady = Boolean(data.joinReady && data.joinPath);
+        setWatchTogether((prev) =>
+          prev
+            ? {
+                ...prev,
+                joinReady,
+                joinUrl: joinReady
+                  ? `${window.location.origin}${data.joinPath}`
+                  : null,
+                prepareLabel: data.prepare?.label || prev.prepareLabel,
+              }
+            : prev,
+        );
+        if (joinReady && navigator.clipboard && data.joinPath) {
+          const url = `${window.location.origin}${data.joinPath}`;
+          await navigator.clipboard.writeText(url);
+          setCopied(true);
+          setTimeout(() => setCopied(false), 3000);
+        }
+      } catch {
+        /* ignore poll errors */
+      }
+    };
+    void tick();
+    const id = window.setInterval(() => void tick(), 2500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [watchTogether?.sessionId, watchTogether?.joinReady]);
 
   const expiresLabel = expiresAt
     ? new Date(expiresAt).toLocaleString(undefined, {
@@ -456,7 +508,8 @@ function SubtitleModal({
                 <p className="text-xs text-gray-400">
                   Browser sync room for one movie/episode. Guests join without Access or
                   Jellyfin login. Always uses seekable HLS fan-out (the 1–2 vs group
-                  radio below is only for VRChat mint links).
+                  radio below is only for VRChat mint links). Guest link appears only
+                  once the stream is playable.
                 </p>
                 <Button
                   size="sm"
@@ -468,15 +521,6 @@ function SubtitleModal({
                 </Button>
                 {watchTogether && (
                   <div className="space-y-2 text-xs">
-                    <label className="block text-gray-300">
-                      Guest join URL
-                      <input
-                        className="mt-1 w-full rounded bg-gray-900 border border-gray-600 px-2 py-1 font-mono"
-                        readOnly
-                        value={watchTogether.joinUrl}
-                        onClick={(e) => (e.target as HTMLInputElement).select()}
-                      />
-                    </label>
                     <label className="block text-amber-200/90">
                       Host URL (keep private)
                       <input
@@ -493,6 +537,28 @@ function SubtitleModal({
                     >
                       Open host player
                     </Button>
+                    {watchTogether.joinReady && watchTogether.joinUrl ? (
+                      <label className="block text-emerald-200/90">
+                        Guest join URL (ready)
+                        <input
+                          className="mt-1 w-full rounded bg-gray-900 border border-emerald-700/50 px-2 py-1 font-mono"
+                          readOnly
+                          value={watchTogether.joinUrl}
+                          onClick={(e) => (e.target as HTMLInputElement).select()}
+                        />
+                      </label>
+                    ) : (
+                      <p className="text-violet-200/90">
+                        Baking seekable HLS
+                        {watchTogether.prepareLabel
+                          ? ` — ${watchTogether.prepareLabel}`
+                          : '…'}{' '}
+                        Guest link unlocks when playable.
+                      </p>
+                    )}
+                    {copied && watchTogether.joinReady && (
+                      <p className="text-green-400">Guest link copied</p>
+                    )}
                   </div>
                 )}
               </div>

@@ -597,6 +597,12 @@ registerWatchTogetherRoutes(app, {
 
 ProxyManager.init();
 WatchTogetherManager.init(WatchTogetherStore.fromEnv());
+WatchTogetherManager.setPrepareLookup((fanoutJobId) => {
+    if (!fanoutJobId) return null;
+    const job = getFanoutJob(fanoutJobId);
+    if (!job) return null;
+    return { status: job.status, error: job.error };
+});
 
 const fanoutStorePath = path.join(
     path.dirname(process.env.PROXY_STORE_PATH || "./data/proxies.json"),

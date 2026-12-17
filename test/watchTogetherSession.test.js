@@ -125,8 +125,11 @@ describe("Watch Together sessions", () => {
         assert.equal(loaded.mediaUrl, "/v/abc");
     });
 
-    it("preparing until mediaUrl is set", () => {
-        const { session } = WatchTogetherManager.createSession({
+    it("preparing until mediaUrl is set; joinPath withheld until playable", () => {
+        WatchTogetherManager.setPrepareLookup((jobId) =>
+            jobId === "job-1" ? { status: "baking" } : null,
+        );
+        const { session, hostSecret } = WatchTogetherManager.createSession({
             itemId: "prep",
             title: "Bake",
             ttlMs: 60_000,
@@ -134,11 +137,26 @@ describe("Watch Together sessions", () => {
             mediaUrl: null,
             fanoutJobId: "job-1",
         });
-        assert.equal(WatchTogetherManager.publicView(session).status, "preparing");
+        const preparing = WatchTogetherManager.publicView(session);
+        assert.equal(preparing.status, "preparing");
+        assert.equal(preparing.joinReady, false);
+        assert.equal(preparing.joinPath, null);
+        assert.equal(preparing.prepare.stage, "baking");
+        const hostView = WatchTogetherManager.hostCreateView(session, hostSecret);
+        assert.ok(hostView.hostPath.includes("/host?host="));
+        assert.equal(hostView.joinPath, null);
+
+        WatchTogetherManager.setPrepareLookup((jobId) =>
+            jobId === "job-1" ? { status: "playable" } : null,
+        );
         WatchTogetherManager.setMediaUrl(session.id, "https://example.test/ready.m3u8", "fanout", "pref/x");
         const ready = WatchTogetherManager.getSession(session.id);
-        assert.equal(WatchTogetherManager.publicView(ready).status, "ready");
+        const view = WatchTogetherManager.publicView(ready);
+        assert.equal(view.status, "ready");
+        assert.equal(view.joinReady, true);
+        assert.equal(view.joinPath, `/w/${session.id}`);
         assert.equal(ready.ociPrefix, "pref/x");
+        WatchTogetherManager.setPrepareLookup(null);
     });
 
     it("revoke clears mediaUrl and notifies end listeners", () => {

@@ -1,6 +1,10 @@
 import { createHash, randomBytes, timingSafeEqual } from "crypto";
 import WatchTogetherStore from "./sessionStore";
 import { applyHostCommand, initialPlayState, type HostCommand, type WatchPlayState } from "./playState";
+import {
+    prepareProgressFromFanout,
+    type WatchPrepareProgress,
+} from "./prepareProgress";
 import type {
     WatchMediaKind,
     WatchSession,
@@ -44,12 +48,19 @@ export type CreateWatchSessionInput = {
 };
 
 type SessionEndListener = (sessionId: string, reason: "revoked" | "expired") => void;
+type MediaReadyListener = (sessionId: string, mediaUrl: string) => void;
+type PrepareLookup = (fanoutJobId: string | undefined) => {
+    status?: string | null;
+    error?: string | null;
+} | null;
 
 export default class WatchTogetherManager {
     public static sessions: Map<string, WatchSession> = new Map();
     private static store: WatchTogetherStore | null = null;
     private static participantCounts: Map<string, number> = new Map();
     private static endListeners: SessionEndListener[] = [];
+    private static mediaReadyListeners: MediaReadyListener[] = [];
+    private static prepareLookup: PrepareLookup | null = null;
     private static expiryTimer: NodeJS.Timeout | null = null;
 
     static init(store?: WatchTogetherStore) {
@@ -78,6 +89,15 @@ export default class WatchTogetherManager {
         WatchTogetherManager.endListeners.push(listener);
     }
 
+    static onMediaReady(listener: MediaReadyListener) {
+        WatchTogetherManager.mediaReadyListeners.push(listener);
+    }
+
+    /** Optional fan-out job lookup so public views can drive the prepare pie. */
+    static setPrepareLookup(lookup: PrepareLookup | null) {
+        WatchTogetherManager.prepareLookup = lookup;
+    }
+
     private static emitEnded(sessionId: string, reason: "revoked" | "expired") {
         for (const listener of WatchTogetherManager.endListeners) {
             try {
@@ -86,6 +106,25 @@ export default class WatchTogetherManager {
                 console.error("Watch Together end listener failed:", err);
             }
         }
+    }
+
+    private static emitMediaReady(sessionId: string, mediaUrl: string) {
+        for (const listener of WatchTogetherManager.mediaReadyListeners) {
+            try {
+                listener(sessionId, mediaUrl);
+            } catch (err) {
+                console.error("Watch Together mediaReady listener failed:", err);
+            }
+        }
+    }
+
+    static prepareFor(session: WatchSession): WatchPrepareProgress {
+        const job = WatchTogetherManager.prepareLookup?.(session.fanoutJobId) || null;
+        return prepareProgressFromFanout({
+            fanoutStatus: job?.status,
+            mediaUrl: session.mediaUrl,
+            error: job?.error,
+        });
     }
 
     static sweepExpired(nowMs: number = Date.now()) {
@@ -172,11 +211,15 @@ export default class WatchTogetherManager {
     ): WatchSession | undefined {
         const session = WatchTogetherManager.sessions.get(id);
         if (!session || session.revokedAt) return undefined;
+        const wasEmpty = !session.mediaUrl;
         session.mediaUrl = mediaUrl;
         if (mediaKind) session.mediaKind = mediaKind;
         if (ociPrefix) session.ociPrefix = ociPrefix;
         WatchTogetherManager.sessions.set(id, session);
         WatchTogetherManager.persist();
+        if (wasEmpty && mediaUrl) {
+            WatchTogetherManager.emitMediaReady(id, mediaUrl);
+        }
         return session;
     }
 
@@ -214,20 +257,25 @@ export default class WatchTogetherManager {
         const status = WatchTogetherManager.statusOf(session, nowMs);
         const created = Date.parse(session.createdAt);
         const expiresAt = new Date(created + session.ttlMs).toISOString();
-        const live =
-            status === "ready" || status === "preparing"
-                ? session
-                : session;
+        const mediaUrl =
+            status === "ready" || status === "preparing" ? session.mediaUrl : null;
+        const prepare = WatchTogetherManager.prepareFor({
+            ...session,
+            mediaUrl,
+        });
+        const joinReady = Boolean(mediaUrl) && prepare.joinReady !== false;
         return {
             id: session.id,
             title: session.title,
             status,
             mediaKind: session.mediaKind,
-            // Never hand media to revoked/expired clients
-            mediaUrl: status === "ready" || status === "preparing" ? live.mediaUrl : null,
+            mediaUrl,
             expiresAt,
             playState: session.playState,
             participantCount: WatchTogetherManager.participantCount(session.id),
+            joinReady,
+            joinPath: joinReady ? `/w/${session.id}` : null,
+            prepare,
         };
     }
 
@@ -239,7 +287,6 @@ export default class WatchTogetherManager {
         const pub = WatchTogetherManager.publicView(session, nowMs);
         return {
             ...pub,
-            joinPath: `/w/${session.id}`,
             hostPath: `/w/${session.id}/host?host=${encodeURIComponent(hostSecret)}`,
             hostSecret,
         };
