@@ -23,6 +23,7 @@ import {
     configureFanoutJobs,
     createFanoutJob,
     fanoutJobPublicView,
+    findReusableFanoutJob,
     getFanoutJob,
     loadFanoutJobs,
     startFanoutJob,
@@ -400,6 +401,15 @@ app.post("/i/:id/fanout", requireJellyfin, async (req, res) => {
             : undefined;
     // Subtitles: burn-in on static source needs a later pass; spike uses video+audio only.
 
+    const reused = findReusableFanoutJob({ itemId, mediaSourceId });
+    if (reused?.result?.playlistUrl) {
+        console.log(
+            `OCI HLS fan-out reuse job=${reused.jobId} item=${itemId} status=${reused.status}`,
+        );
+        res.status(200).json({ ...fanoutJobPublicView(reused), reused: true });
+        return;
+    }
+
     const job = createFanoutJob({ itemId, mediaSourceId });
     console.log(
         `OCI HLS fan-out accepted job=${job.jobId} item=${itemId} mediaSourceId=${mediaSourceId || "default"} maxSeconds=${ociCfg.maxSeconds} bakeMode=${ociCfg.bakeMode}`,
@@ -585,6 +595,17 @@ registerWatchTogetherRoutes(app, {
     startFanout: (opts) => {
         const ociCfg = buildOciHlsPublishConfig();
         if (!ociCfg.enabled) return null;
+        const reused = findReusableFanoutJob(opts);
+        if (reused?.result?.playlistUrl) {
+            console.log(
+                `Watch Together reusing fan-out job=${reused.jobId} item=${opts.itemId} status=${reused.status}`,
+            );
+            return {
+                jobId: reused.jobId,
+                playlistUrl: reused.result.playlistUrl,
+                reused: true,
+            };
+        }
         const job = createFanoutJob(opts);
         startFanoutJob(job.jobId);
         return { jobId: job.jobId };

@@ -97,6 +97,46 @@ export function getFanoutJob(jobId: string): FanoutJobRecord | undefined {
     return jobs.get(jobId);
 }
 
+function sameMediaSource(
+    a: string | undefined,
+    b: string | undefined,
+): boolean {
+    const left = (a || "").trim();
+    const right = (b || "").trim();
+    return left === right;
+}
+
+/**
+ * Reuse a playable/ready fan-out for the same item (+ optional mediaSourceId)
+ * instead of kicking another dffmpeg bake. Prefer ready, then newest playable.
+ */
+export function findReusableFanoutJob(opts: {
+    itemId: string;
+    mediaSourceId?: string;
+}): FanoutJobRecord | null {
+    const itemId = (opts.itemId || "").trim();
+    if (!itemId) return null;
+    let best: FanoutJobRecord | null = null;
+    const rank = (status: FanoutJobStatus): number =>
+        status === "ready" ? 3 : status === "playable" ? 2 : 0;
+    for (const job of jobs.values()) {
+        if (job.itemId !== itemId) continue;
+        if (!sameMediaSource(job.mediaSourceId, opts.mediaSourceId)) continue;
+        if (!job.result?.playlistUrl) continue;
+        if (rank(job.status) === 0) continue;
+        if (!best) {
+            best = job;
+            continue;
+        }
+        const br = rank(best.status);
+        const jr = rank(job.status);
+        if (jr > br || (jr === br && job.updatedAt > best.updatedAt)) {
+            best = job;
+        }
+    }
+    return best;
+}
+
 export function createFanoutJob(opts: {
     itemId: string;
     mediaSourceId?: string;

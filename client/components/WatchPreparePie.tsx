@@ -106,8 +106,8 @@ export default function WatchPreparePie({ prepare, title }: Props) {
         </ol>
       )}
 
-      {prepare.error ? (
-        <p className="max-w-lg text-sm text-red-400">{prepare.error}</p>
+      {prepare.error && prepare.error !== prepare.label ? (
+        <p className="max-w-lg text-sm text-red-400/90 break-words">{prepare.error}</p>
       ) : null}
     </div>
   );

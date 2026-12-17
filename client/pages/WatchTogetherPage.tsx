@@ -418,6 +418,7 @@ function WatchTogetherPage() {
   };
 
   const mediaReady = Boolean(session?.mediaUrl);
+  const bakeFailed = session?.prepare?.stage === 'failed';
   const showPrepare = !mediaReady;
   const prepareModel: PreparePieModel = session?.prepare || {
     stage: 'idle',
@@ -471,12 +472,16 @@ function WatchTogetherPage() {
       <p className="text-gray-400 mb-4 text-sm">
         {role === 'host' ? 'Host controls' : 'Guest (view only)'} ·{' '}
         {connected ? 'synced' : 'connecting…'}
-        {showPrepare ? ` · ${prepareModel.label}` : ''}
+        {bakeFailed
+          ? ' · bake failed'
+          : showPrepare
+            ? ` · ${prepareModel.label}`
+            : ''}
         {finishing ? ' · finishing encode…' : ''}
         {session ? ` · ${session.participantCount} watching` : ''}
       </p>
 
-      {error && (
+      {error && error !== prepareModel.error && error !== prepareModel.label && (
         <div className="text-red-400 mb-4" role="alert">
           {error}
         </div>
@@ -512,14 +517,14 @@ function WatchTogetherPage() {
           <>
             <Button
               color="primary"
-              isDisabled={!mediaReady}
+              isDisabled={!mediaReady || bakeFailed}
               onPress={togglePlayPause}
             >
               {playing ? 'Pause' : 'Play'}
             </Button>
             <Button
               color="secondary"
-              isDisabled={!mediaReady}
+              isDisabled={!mediaReady || bakeFailed}
               onPress={() => sendHost({ type: 'resync' })}
             >
               Resync everyone
@@ -531,12 +536,20 @@ function WatchTogetherPage() {
         )}
         <Button
           variant="bordered"
-          isDisabled={showPrepare}
+          isDisabled={showPrepare || bakeFailed}
           onPress={() => void goFullscreen()}
         >
           Full screen
         </Button>
       </div>
+
+      {bakeFailed && role === 'host' && (
+        <p className="mt-3 text-sm text-amber-200/90">
+          Encode workers could not reach Jellyfin for a fresh bake. Revoke this
+          room and Start Watch Together again - we will reuse a finished bake for
+          this title when one exists.
+        </p>
+      )}
 
       {role === 'host' && session?.joinReady && session.joinPath && (
         <div className="mt-4 space-y-2 rounded-lg border border-emerald-800/50 bg-emerald-950/20 p-3 text-sm">
