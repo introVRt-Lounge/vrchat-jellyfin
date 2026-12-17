@@ -19,8 +19,11 @@ type SessionView = {
   participantCount: number;
 };
 
+/** Guest soft-rate correction band (OpenWatchParty-style). Host never uses these. */
 const SOFT_DRIFT_SEC = 1.5;
 const HARD_DRIFT_SEC = 3;
+const HOST_SEEK_DEBOUNCE_MS = 400;
+const HOST_SEEK_MIN_DELTA_SEC = 0.35;
 
 function wsUrlForSession(sessionId: string): string {
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -40,11 +43,23 @@ function WatchTogetherPage() {
   const applyingRef = useRef(false);
   const hostSecretRef = useRef<string | null>(null);
   const clockOffsetRef = useRef(0);
+  const roleRef = useRef<'host' | 'guest'>(isHostRoute ? 'host' : 'guest');
+  /** True only while the user is interacting with the timeline / controls. */
+  const userGestureSeekRef = useRef(false);
+  const lastHostSeekSentRef = useRef<{ at: number; positionSec: number }>({
+    at: 0,
+    positionSec: -1,
+  });
+  const seekDebounceRef = useRef<number | null>(null);
 
   const [error, setError] = useState<string | null>(null);
   const [session, setSession] = useState<SessionView | null>(null);
   const [role, setRole] = useState<'host' | 'guest'>(isHostRoute ? 'host' : 'guest');
   const [connected, setConnected] = useState(false);
+
+  useEffect(() => {
+    roleRef.current = role;
+  }, [role]);
 
   const tearDownMedia = () => {
     if (hlsRef.current) {
@@ -128,7 +143,17 @@ function WatchTogetherPage() {
 
     const isHls = /\.m3u8(\?|$)/i.test(mediaUrl) || session?.mediaKind === 'fanout';
     if (isHls && Hls.isSupported()) {
-      const hls = new Hls({ enableWorker: true });
+      // Best practices: worker transmux, cap ladder to element size, sane buffers.
+      const hls = new Hls({
+        enableWorker: true,
+        lowLatencyMode: false,
+        capLevelToPlayerSize: true,
+        capLevelOnFPSDrop: true,
+        startLevel: -1,
+        maxBufferLength: 30,
+        maxMaxBufferLength: 60,
+        backBufferLength: 30,
+      });
       hlsRef.current = hls;
       hls.loadSource(mediaUrl);
       hls.attachMedia(video);
@@ -146,7 +171,17 @@ function WatchTogetherPage() {
     };
   }, [session?.mediaUrl, session?.mediaKind]);
 
-  const applyRoomState = (playState: WatchPlayState, hard: boolean) => {
+  /**
+   * Guest-only: pull local playback toward server-canonical state.
+   * Host must never do this — applying own broadcasts causes seek storms (~2fps).
+   * Matches OpenWatchParty: syncLoop is non-hosts only.
+   */
+  const applyGuestRoomState = (playState: WatchPlayState, hard: boolean) => {
+    if (roleRef.current === 'host') {
+      // Still advance rev so we ignore stale echoes later.
+      if (playState.rev > lastRevRef.current) lastRevRef.current = playState.rev;
+      return;
+    }
     const video = videoRef.current;
     if (!video || !shouldApplyState(lastRevRef.current, playState)) return;
     lastRevRef.current = playState.rev;
@@ -156,7 +191,9 @@ function WatchTogetherPage() {
     const drift = Math.abs((video.currentTime || 0) - target);
 
     const finish = () => {
-      applyingRef.current = false;
+      window.setTimeout(() => {
+        applyingRef.current = false;
+      }, 500);
     };
 
     const syncPause = () => {
@@ -175,11 +212,10 @@ function WatchTogetherPage() {
       };
       video.addEventListener('seeked', onSeeked);
       video.currentTime = target;
-      // If already at position, seeked may not fire.
       window.setTimeout(() => {
         video.removeEventListener('seeked', onSeeked);
         syncPause();
-      }, 400);
+      }, 800);
       return;
     }
 
@@ -189,7 +225,6 @@ function WatchTogetherPage() {
         video.playbackRate = 1;
         finish();
       }, 800);
-      syncPause();
       return;
     }
 
@@ -224,9 +259,16 @@ function WatchTogetherPage() {
       }
       if (msg.type === 'hello_ok') {
         setConnected(true);
-        setRole(msg.role === 'host' ? 'host' : 'guest');
+        const nextRole = msg.role === 'host' ? 'host' : 'guest';
+        setRole(nextRole);
+        roleRef.current = nextRole;
         if (msg.playState && typeof msg.playState === 'object') {
-          applyRoomState(msg.playState as WatchPlayState, true);
+          const ps = msg.playState as WatchPlayState;
+          lastRevRef.current = ps.rev;
+          // Guests hard-snap once on join; host is the authority — do not seek self.
+          if (nextRole === 'guest') {
+            applyGuestRoomState(ps, true);
+          }
         }
         setSession((prev) =>
           prev
@@ -248,7 +290,10 @@ function WatchTogetherPage() {
         return;
       }
       if (msg.type === 'state' && msg.playState && typeof msg.playState === 'object') {
-        applyRoomState(msg.playState as WatchPlayState, msg.reason === 'resync' || msg.reason === 'seek');
+        applyGuestRoomState(
+          msg.playState as WatchPlayState,
+          msg.reason === 'resync' || msg.reason === 'seek',
+        );
         return;
       }
       if (msg.type === 'error') {
@@ -274,6 +319,7 @@ function WatchTogetherPage() {
     return () => {
       closed = true;
       window.clearInterval(ping);
+      if (seekDebounceRef.current != null) window.clearTimeout(seekDebounceRef.current);
       ws.close();
       wsRef.current = null;
     };
@@ -282,25 +328,48 @@ function WatchTogetherPage() {
 
   const sendHost = (payload: Record<string, unknown>) => {
     const ws = wsRef.current;
-    if (!ws || ws.readyState !== WebSocket.OPEN || role !== 'host') return;
+    if (!ws || ws.readyState !== WebSocket.OPEN || roleRef.current !== 'host') return;
     if (applyingRef.current) return;
     ws.send(JSON.stringify(payload));
   };
 
+  const onLocalSeeking = () => {
+    // Host never applies room seeks, so applyingRef stays false for host.
+    // Mark intent so seeked can broadcast; guests ignore.
+    if (roleRef.current !== 'host' || applyingRef.current) return;
+    userGestureSeekRef.current = true;
+  };
+
   const onLocalPlay = () => {
-    if (role !== 'host') return;
+    if (roleRef.current !== 'host' || applyingRef.current) return;
     sendHost({ type: 'play' });
   };
   const onLocalPause = () => {
-    if (role !== 'host') return;
+    if (roleRef.current !== 'host' || applyingRef.current) return;
     const video = videoRef.current;
     sendHost({ type: 'pause', positionSec: video?.currentTime ?? 0 });
   };
   const onLocalSeeked = () => {
-    if (role !== 'host' || applyingRef.current) return;
+    if (roleRef.current !== 'host' || applyingRef.current) return;
     const video = videoRef.current;
     if (!video) return;
-    sendHost({ type: 'seek', positionSec: video.currentTime });
+    // Require a preceding seeking event + debounce so HLS buffer noise is filtered.
+    if (!userGestureSeekRef.current) return;
+    userGestureSeekRef.current = false;
+    const positionSec = video.currentTime;
+    const last = lastHostSeekSentRef.current;
+    const now = Date.now();
+    if (
+      now - last.at < HOST_SEEK_DEBOUNCE_MS &&
+      Math.abs(positionSec - last.positionSec) < HOST_SEEK_MIN_DELTA_SEC
+    ) {
+      return;
+    }
+    if (seekDebounceRef.current != null) window.clearTimeout(seekDebounceRef.current);
+    seekDebounceRef.current = window.setTimeout(() => {
+      lastHostSeekSentRef.current = { at: Date.now(), positionSec };
+      sendHost({ type: 'seek', positionSec });
+    }, HOST_SEEK_DEBOUNCE_MS);
   };
 
   const revoke = async () => {
@@ -321,6 +390,7 @@ function WatchTogetherPage() {
         {role === 'host' ? 'Host controls' : 'Guest (view only)'} ·{' '}
         {connected ? 'synced' : 'connecting…'}
         {session?.status === 'preparing' ? ' · preparing seekable HLS…' : ''}
+        {session?.mediaKind === 'fanout' ? ' · HLS fan-out' : ''}
         {session ? ` · ${session.participantCount} watching` : ''}
       </p>
 
@@ -337,6 +407,7 @@ function WatchTogetherPage() {
         playsInline
         onPlay={onLocalPlay}
         onPause={onLocalPause}
+        onSeeking={onLocalSeeking}
         onSeeked={onLocalSeeked}
       />
 

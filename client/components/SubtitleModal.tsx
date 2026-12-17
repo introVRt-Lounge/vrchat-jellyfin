@@ -455,7 +455,8 @@ function SubtitleModal({
                 <p className="text-sm font-medium text-violet-200">Watch Together</p>
                 <p className="text-xs text-gray-400">
                   Browser sync room for one movie/episode. Guests join without Access or
-                  Jellyfin login. Uses seekable HLS fan-out when enabled.
+                  Jellyfin login. Always uses seekable HLS fan-out (the 1–2 vs group
+                  radio below is only for VRChat mint links).
                 </p>
                 <Button
                   size="sm"

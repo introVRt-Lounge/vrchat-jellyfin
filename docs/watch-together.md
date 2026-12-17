@@ -114,14 +114,15 @@ Projected position at server time `t`:
 | `state` | server | canonical `WatchPlayState` + optional `targetServerMs` |
 | `error` | server | `NOT_HOST`, `EXPIRED`, `REVOKED`, `ROOM_FULL`, … |
 
-### Drift correction (guests)
+### Drift correction (guests only)
 
-Import browser SyncPlay / Syncplay habits:
+Import OpenWatchParty / Syncplay habits. **Host is the authority and must never apply room `state` to local media** — re-applying own broadcasts causes seek storms that look like ~2 fps.
 
-1. Ping/pong to estimate server clock offset.
-2. Soft-correct with `playbackRate` when drift is under ~1.5s.
-3. Hard seek when drift is large, on host `seek`, or on `resync`.
-4. Suppress feedback loops: applying a room `state` must not re-emit host commands.
+1. Ping/pong to estimate server clock offset (guests).
+2. Soft-correct with `playbackRate` when drift is under ~1.5s (guests).
+3. Hard seek when drift is large, on host `seek`, or on `resync` (guests).
+4. Suppress feedback loops: applying a room `state` must not re-emit host commands; host `seeked` is debounced and ignored while applying.
+5. hls.js: `enableWorker`, `capLevelToPlayerSize`, `capLevelOnFPSDrop`, sane `maxBufferLength` / `backBufferLength` (VOD, not LL-HLS).
 
 ### Resync meaning (locked)
 
