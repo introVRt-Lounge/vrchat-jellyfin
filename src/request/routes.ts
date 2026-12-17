@@ -17,6 +17,19 @@ export function mountMovieRequestRoutes(
         res.json({ enabled: opts.enabled });
     });
 
+    app.get("/api/movie-requests", async (_req, res) => {
+        if (!opts.enabled || !opts.store) {
+            res.json({ requests: [] });
+            return;
+        }
+        res.json({
+            requests: opts.store.listOpenPublic().map((row) => ({
+                ...row,
+                eta: row.status === "available" ? "ready" : "queued",
+            })),
+        });
+    });
+
     app.get("/api/movie-requests/lookup", async (req, res) => {
         if (!opts.enabled || !opts.radarr) {
             res.status(503).json({ error: "Movie requests are not configured." });
@@ -80,8 +93,10 @@ export function mountMovieRequestRoutes(
         if (existingOpen) {
             res.json({
                 ok: true,
-                message: "We already have your request. We'll ping this channel when it's ready.",
+                message:
+                    "We already have your request. We'll toast on this page when it's ready (and ping Discord).",
                 requestId: existingOpen.id,
+                notifyVia: "toast",
             });
             return;
         }
@@ -91,7 +106,8 @@ export function mountMovieRequestRoutes(
             if (result.status === "already_available") {
                 res.json({
                     ok: true,
-                    message: "That title may already be in the library — try searching again shortly.",
+                    message:
+                        "That title may already be in the library - try searching again shortly.",
                     alreadyAvailable: true,
                 });
                 return;
@@ -119,12 +135,52 @@ export function mountMovieRequestRoutes(
 
             res.json({
                 ok: true,
-                message: "Got it — we'll try to add that. You'll get a ping here when it's ready.",
+                message:
+                    "Got it - we'll toast on this page when it's ready, and ping Discord too.",
                 requestId: record.id,
+                notifyVia: "toast",
             });
         } catch (err) {
             console.error("movie request create error:", err);
             res.status(502).json({ error: "Could not queue that request. Try again later." });
         }
+    });
+
+    app.post("/api/movie-requests/:id/ack-ready", async (req, res) => {
+        if (!opts.enabled || !opts.store) {
+            res.status(503).json({ error: "Movie requests are not configured." });
+            return;
+        }
+        const identity = await identityFromRequest(req);
+        if (!identity) {
+            res.status(401).json({
+                error: "Could not identify Discord user. Sign in via Discord Access (OIDC claim id required).",
+            });
+            return;
+        }
+        const id = String(req.params.id || "").trim();
+        if (!id) {
+            res.status(400).json({ error: "Missing request id." });
+            return;
+        }
+        const row = opts.store.getById(id);
+        if (!row) {
+            res.status(404).json({ error: "Request not found." });
+            return;
+        }
+        if (row.discordUserId !== identity.discordUserId) {
+            res.status(403).json({ error: "Not your request." });
+            return;
+        }
+        if (row.status === "notified") {
+            res.json({ ok: true, status: "notified" });
+            return;
+        }
+        if (row.status !== "available") {
+            res.status(409).json({ error: "Movie is not ready yet.", status: row.status });
+            return;
+        }
+        opts.store.markNotified(row.id);
+        res.json({ ok: true, status: "notified" });
     });
 }
