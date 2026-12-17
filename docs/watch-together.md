@@ -4,6 +4,8 @@
 >
 > **Planning issue:** [#99](https://github.com/introVRt-Lounge/vrchat-jellyfin/issues/99) (this document closes planning).
 > **Implementation:** [#101](https://github.com/introVRt-Lounge/vrchat-jellyfin/issues/101) — do not implement runtime in the planning PR.
+>
+> Public product plan path: `docs/watch-together.md` (not `docs/plans/` — that tree is estate-private on other repos).
 
 **Goal:** Let an Access-authenticated visitor create a web Watch Together session for one movie or episode, mint a join URL that entitles guests to watch that title without a Jellyfin login, and let one host resync playback for everyone — web only.
 
