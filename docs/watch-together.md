@@ -19,8 +19,8 @@
 
 ### What ships
 
-1. Host (Discord Access) picks a library item and creates a **Watch Together** session.
-2. App returns a **join URL** (share freely) and a **host URL** (keep private).
+1. Host (Discord Access) opens **Share**, picks **Watch Together** (not VRChat mint), then common fields (version, subtitles, TTL).
+2. App returns a **host URL** immediately; **join URL** only once HLS is playable.
 3. Guests open the join URL in a browser, watch that title, and follow host play/pause/seek/resync.
 4. Guests never log into Jellyfin and never pass Cloudflare Access.
 
