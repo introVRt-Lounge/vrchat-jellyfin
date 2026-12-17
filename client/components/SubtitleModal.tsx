@@ -96,6 +96,11 @@ function SubtitleModal({
   const [selectedSourceKey, setSelectedSourceKey] = useState<string>('');
   const [loadingSubtitles, setLoadingSubtitles] = useState(false);
   const [fanoutProgress, setFanoutProgress] = useState<string | null>(null);
+  const [watchTogether, setWatchTogether] = useState<{
+    joinUrl: string;
+    hostUrl: string;
+  } | null>(null);
+  const [watchLoading, setWatchLoading] = useState(false);
 
   const useFanout = fanoutEnabled && audience === 'group';
   const selectedSource =
@@ -111,6 +116,7 @@ function SubtitleModal({
     setError(null);
     setCopied(false);
     setFanoutProgress(null);
+    setWatchTogether(null);
     setAudience('friends');
     setSubtitles(subtitlesProp.length ? subtitlesProp : []);
     setMediaSources([]);
@@ -343,6 +349,44 @@ function SubtitleModal({
     }
   };
 
+  const startWatchTogether = async () => {
+    setWatchLoading(true);
+    setError(null);
+    setWatchTogether(null);
+    try {
+      const mediaSourceId = selectedSource?.id || undefined;
+      const response = await fetch('/api/watch-together', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          itemId,
+          title: itemName,
+          ttlHours,
+          mediaSourceId,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.error || `Watch Together failed: ${response.status}`);
+      }
+      const joinUrl = `${window.location.origin}${data.joinPath}`;
+      const hostUrl = `${window.location.origin}${data.hostPath}`;
+      setWatchTogether({ joinUrl, hostUrl });
+      if (navigator.clipboard) {
+        await navigator.clipboard.writeText(joinUrl);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 3000);
+      }
+    } catch (err) {
+      console.error('Watch Together create failed:', err);
+      setError(
+        err instanceof Error ? err.message : 'Failed to start Watch Together',
+      );
+    } finally {
+      setWatchLoading(false);
+    }
+  };
+
   const expiresLabel = expiresAt
     ? new Date(expiresAt).toLocaleString(undefined, {
         dateStyle: 'medium',
@@ -406,6 +450,51 @@ function SubtitleModal({
                   })}
                 </Select>
               )}
+
+              <div className="shrink-0 space-y-2 rounded-lg border border-violet-800/60 bg-violet-950/20 p-3">
+                <p className="text-sm font-medium text-violet-200">Watch Together</p>
+                <p className="text-xs text-gray-400">
+                  Browser sync room for one movie/episode. Guests join without Access or
+                  Jellyfin login. Uses seekable HLS fan-out when enabled.
+                </p>
+                <Button
+                  size="sm"
+                  color="secondary"
+                  isLoading={watchLoading}
+                  onPress={() => void startWatchTogether()}
+                >
+                  Start Watch Together
+                </Button>
+                {watchTogether && (
+                  <div className="space-y-2 text-xs">
+                    <label className="block text-gray-300">
+                      Guest join URL
+                      <input
+                        className="mt-1 w-full rounded bg-gray-900 border border-gray-600 px-2 py-1 font-mono"
+                        readOnly
+                        value={watchTogether.joinUrl}
+                        onClick={(e) => (e.target as HTMLInputElement).select()}
+                      />
+                    </label>
+                    <label className="block text-amber-200/90">
+                      Host URL (keep private)
+                      <input
+                        className="mt-1 w-full rounded bg-gray-900 border border-amber-700/50 px-2 py-1 font-mono"
+                        readOnly
+                        value={watchTogether.hostUrl}
+                        onClick={(e) => (e.target as HTMLInputElement).select()}
+                      />
+                    </label>
+                    <Button
+                      size="sm"
+                      variant="flat"
+                      onPress={() => window.open(watchTogether.hostUrl, '_blank')}
+                    >
+                      Open host player
+                    </Button>
+                  </div>
+                )}
+              </div>
 
               {fanoutEnabled && (
                 <div className="shrink-0 space-y-2 rounded-lg border border-gray-700 bg-gray-800/40 p-3">
