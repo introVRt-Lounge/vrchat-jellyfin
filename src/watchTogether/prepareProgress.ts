@@ -53,7 +53,7 @@ export function prepareProgressFromFanout(input: {
         return {
             stage: "failed",
             percent: 0,
-            label: err || "Bake failed",
+            label: "Bake failed",
             joinReady: false,
             error: err || "Bake failed",
         };

@@ -7,11 +7,11 @@ import ProxyManager from "../jellyfin/proxy/proxyManager";
 export type WatchTogetherRouteDeps = {
     requireJellyfin: (req: Request, res: Response, next: () => void) => void;
     getItemTitle: (itemId: string) => Promise<string>;
-    /** When OCI fan-out is available, start a job and return its id. */
+    /** When OCI fan-out is available, start or reuse a job. */
     startFanout?: (opts: {
         itemId: string;
         mediaSourceId?: string;
-    }) => { jobId: string } | null;
+    }) => { jobId: string; playlistUrl?: string | null; reused?: boolean } | null;
     /** Optional: look up fan-out playlist for binding. */
     getFanoutPlaylistUrl?: (jobId: string) => string | null;
 };
@@ -88,8 +88,10 @@ export function registerWatchTogetherRoutes(app: Express, deps: WatchTogetherRou
             if (fanout?.jobId) {
                 mediaKind = "fanout";
                 fanoutJobId = fanout.jobId;
-                const existing = deps.getFanoutPlaylistUrl?.(fanout.jobId) || null;
-                mediaUrl = existing;
+                mediaUrl =
+                    fanout.playlistUrl ||
+                    deps.getFanoutPlaylistUrl?.(fanout.jobId) ||
+                    null;
             } else {
                 // Fallback: progressive /v (not seekable — spike A). Prefer fan-out in prod.
                 const allowProxy =

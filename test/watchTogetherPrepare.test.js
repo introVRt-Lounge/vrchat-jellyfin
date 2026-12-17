@@ -31,7 +31,8 @@ describe("Watch Together prepare progress", () => {
         });
         assert.equal(failed.stage, "failed");
         assert.equal(failed.joinReady, false);
-        assert.match(failed.label, /boom/);
+        assert.equal(failed.label, "Bake failed");
+        assert.match(failed.error || "", /boom/);
     });
 
     it("withholds joinReady until mediaUrl exists even if status says playable", () => {
