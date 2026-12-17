@@ -49,8 +49,8 @@
    - one session id (`sessionId`, 192-bit)
    - one host secret (`hostSecret`, 192-bit)
 5. UI shows:
-   - **Join:** `https://{host}/w/{sessionId}`
-   - **Host:** `https://{host}/w/{sessionId}?host={hostSecret}`
+   - **Host immediately:** `https://{host}/w/{sessionId}/host?host={hostSecret}` (opens prepare pie while HLS bakes)
+   - **Join only when playable:** `https://{host}/w/{sessionId}` (withheld until fan-out head-start / mediaUrl binds)
    - **Expires …** (same clock as the bound stream)
 
 ### Join (no Access, no Jellyfin)

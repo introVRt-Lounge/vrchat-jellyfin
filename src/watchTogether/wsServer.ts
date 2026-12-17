@@ -100,6 +100,20 @@ export function attachWatchTogetherWs(server: HttpServer): WebSocketServer {
         endRoom(sessionId, reason);
     });
 
+    WatchTogetherManager.onMediaReady((sessionId, mediaUrl) => {
+        const session = WatchTogetherManager.getSession(sessionId);
+        if (!session) return;
+        const view = WatchTogetherManager.publicView(session);
+        broadcast(sessionId, {
+            type: "media_ready",
+            mediaUrl,
+            status: view.status,
+            prepare: view.prepare,
+            joinReady: view.joinReady,
+            joinPath: view.joinPath,
+        });
+    });
+
     server.on("upgrade", (req, socket, head) => {
         if (!req.url?.startsWith("/ws/watch/")) {
             return;
@@ -199,6 +213,9 @@ export function attachWatchTogetherWs(server: HttpServer): WebSocketServer {
                     status: view.status,
                     expiresAt: view.expiresAt,
                     participantCount: refreshParticipantCount(sessionId),
+                    prepare: view.prepare,
+                    joinReady: view.joinReady,
+                    joinPath: view.joinPath,
                     role,
                 });
                 return;

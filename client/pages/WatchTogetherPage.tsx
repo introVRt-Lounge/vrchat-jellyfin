@@ -2,6 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useParams, useSearchParams, useLocation } from 'react-router-dom';
 import { Button } from '@heroui/react';
 import Hls from 'hls.js';
+import WatchPreparePie, {
+  type PreparePieModel,
+} from '../components/WatchPreparePie';
 import {
   projectPositionSec,
   shouldApplyState,
@@ -17,6 +20,9 @@ type SessionView = {
   expiresAt: string;
   playState: WatchPlayState;
   participantCount: number;
+  joinReady?: boolean;
+  joinPath?: string | null;
+  prepare?: PreparePieModel;
 };
 
 /** Guest soft-rate correction band (OpenWatchParty-style). Host never uses these. */
@@ -56,6 +62,9 @@ function WatchTogetherPage() {
   const [session, setSession] = useState<SessionView | null>(null);
   const [role, setRole] = useState<'host' | 'guest'>(isHostRoute ? 'host' : 'guest');
   const [connected, setConnected] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [joinCopied, setJoinCopied] = useState(false);
+  const playerShellRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     roleRef.current = role;
@@ -279,6 +288,32 @@ function WatchTogetherPage() {
                 title: (msg.title as string) || prev.title,
                 playState: (msg.playState as WatchPlayState) || prev.playState,
                 participantCount: (msg.participantCount as number) ?? prev.participantCount,
+                prepare: (msg.prepare as PreparePieModel) || prev.prepare,
+                joinReady:
+                  typeof msg.joinReady === 'boolean' ? msg.joinReady : prev.joinReady,
+                joinPath:
+                  msg.joinPath === null || typeof msg.joinPath === 'string'
+                    ? (msg.joinPath as string | null)
+                    : prev.joinPath,
+              }
+            : prev,
+        );
+        return;
+      }
+      if (msg.type === 'media_ready') {
+        setSession((prev) =>
+          prev
+            ? {
+                ...prev,
+                mediaUrl: (msg.mediaUrl as string) || prev.mediaUrl,
+                status: (msg.status as string) || 'ready',
+                prepare: (msg.prepare as PreparePieModel) || prev.prepare,
+                joinReady:
+                  typeof msg.joinReady === 'boolean' ? msg.joinReady : true,
+                joinPath:
+                  msg.joinPath === null || typeof msg.joinPath === 'string'
+                    ? (msg.joinPath as string | null)
+                    : prev.joinPath,
               }
             : prev,
         );
@@ -382,6 +417,53 @@ function WatchTogetherPage() {
     setError('Session revoked.');
   };
 
+  const mediaReady = Boolean(session?.mediaUrl);
+  const showPrepare = !mediaReady;
+  const prepareModel: PreparePieModel = session?.prepare || {
+    stage: 'idle',
+    percent: 4,
+    label: 'Starting…',
+  };
+  const finishing =
+    mediaReady &&
+    prepareModel.stage === 'playable' &&
+    prepareModel.percent < 100;
+
+  const togglePlayPause = () => {
+    const video = videoRef.current;
+    if (!video || !mediaReady) return;
+    if (video.paused) {
+      void video.play();
+      sendHost({ type: 'play' });
+    } else {
+      video.pause();
+      sendHost({ type: 'pause', positionSec: video.currentTime });
+    }
+  };
+
+  const goFullscreen = async () => {
+    const shell = playerShellRef.current;
+    if (!shell) return;
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        await shell.requestFullscreen();
+      }
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const copyJoinLink = async () => {
+    if (!session?.joinPath) return;
+    const url = `${window.location.origin}${session.joinPath}`;
+    if (!navigator.clipboard) return;
+    await navigator.clipboard.writeText(url);
+    setJoinCopied(true);
+    window.setTimeout(() => setJoinCopied(false), 2500);
+  };
+
   return (
     <div className="p-4 sm:p-8 max-w-4xl mx-auto">
       <p className="lounge-eyebrow mb-2">Watch Together</p>
@@ -389,8 +471,8 @@ function WatchTogetherPage() {
       <p className="text-gray-400 mb-4 text-sm">
         {role === 'host' ? 'Host controls' : 'Guest (view only)'} ·{' '}
         {connected ? 'synced' : 'connecting…'}
-        {session?.status === 'preparing' ? ' · preparing seekable HLS…' : ''}
-        {session?.mediaKind === 'fanout' ? ' · HLS fan-out' : ''}
+        {showPrepare ? ` · ${prepareModel.label}` : ''}
+        {finishing ? ' · finishing encode…' : ''}
         {session ? ` · ${session.participantCount} watching` : ''}
       </p>
 
@@ -400,47 +482,90 @@ function WatchTogetherPage() {
         </div>
       )}
 
-      <video
-        ref={videoRef}
-        className="w-full aspect-video bg-black rounded mb-4"
-        controls={role === 'host'}
-        playsInline
-        onPlay={onLocalPlay}
-        onPause={onLocalPause}
-        onSeeking={onLocalSeeking}
-        onSeeked={onLocalSeeked}
-      />
+      <div
+        ref={playerShellRef}
+        className="relative mb-4 aspect-video w-full overflow-hidden rounded bg-black"
+      >
+        {showPrepare && (
+          <WatchPreparePie prepare={prepareModel} title={session?.title} />
+        )}
+        <video
+          ref={videoRef}
+          className={`h-full w-full bg-black ${showPrepare ? 'invisible' : ''}`}
+          controls={role === 'host' && mediaReady}
+          playsInline
+          onPlay={() => {
+            setPlaying(true);
+            onLocalPlay();
+          }}
+          onPause={() => {
+            setPlaying(false);
+            onLocalPause();
+          }}
+          onSeeking={onLocalSeeking}
+          onSeeked={onLocalSeeked}
+        />
+      </div>
 
-      {role === 'host' && (
-        <div className="flex flex-wrap gap-2">
-          <Button
-            color="primary"
-            onPress={() => {
-              void videoRef.current?.play();
-              sendHost({ type: 'play' });
-            }}
-          >
-            Play
-          </Button>
-          <Button
-            variant="bordered"
-            onPress={() => {
-              videoRef.current?.pause();
-              sendHost({ type: 'pause', positionSec: videoRef.current?.currentTime ?? 0 });
-            }}
-          >
-            Pause
-          </Button>
-          <Button color="secondary" onPress={() => sendHost({ type: 'resync' })}>
-            Resync everyone
-          </Button>
-          <Button color="danger" variant="flat" onPress={() => void revoke()}>
-            Revoke session
-          </Button>
+      <div className="flex flex-wrap gap-2">
+        {role === 'host' && (
+          <>
+            <Button
+              color="primary"
+              isDisabled={!mediaReady}
+              onPress={togglePlayPause}
+            >
+              {playing ? 'Pause' : 'Play'}
+            </Button>
+            <Button
+              color="secondary"
+              isDisabled={!mediaReady}
+              onPress={() => sendHost({ type: 'resync' })}
+            >
+              Resync everyone
+            </Button>
+            <Button color="danger" variant="flat" onPress={() => void revoke()}>
+              Revoke session
+            </Button>
+          </>
+        )}
+        <Button
+          variant="bordered"
+          isDisabled={showPrepare}
+          onPress={() => void goFullscreen()}
+        >
+          Full screen
+        </Button>
+      </div>
+
+      {role === 'host' && session?.joinReady && session.joinPath && (
+        <div className="mt-4 space-y-2 rounded-lg border border-emerald-800/50 bg-emerald-950/20 p-3 text-sm">
+          <p className="font-medium text-emerald-200">Guest link ready</p>
+          <p className="text-xs text-gray-400">
+            Share only now that the stream is playable. Guests can watch while the
+            full bake finishes.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <input
+              className="min-w-0 flex-1 rounded bg-gray-900 border border-gray-600 px-2 py-1 font-mono text-xs"
+              readOnly
+              value={`${window.location.origin}${session.joinPath}`}
+              onClick={(e) => (e.target as HTMLInputElement).select()}
+            />
+            <Button size="sm" variant="flat" onPress={() => void copyJoinLink()}>
+              {joinCopied ? 'Copied' : 'Copy join link'}
+            </Button>
+          </div>
         </div>
       )}
 
-      {role === 'guest' && (
+      {role === 'guest' && showPrepare && (
+        <p className="text-gray-500 text-sm">
+          Waiting for the host bake to become playable…
+        </p>
+      )}
+
+      {role === 'guest' && mediaReady && (
         <p className="text-gray-500 text-sm">
           Playback follows the host. Local scrubbing is overridden on the next host update or Resync.
         </p>
