@@ -16,6 +16,8 @@ COPY . /app
 RUN npm install
 RUN npm run build
 
-CMD ["npm", "run", "start:docker"]
+# Prod must not use nodemon: JSON stores under /data (and similar) rewrite on
+# boot and would restart-loop the process. Local compose can override to start:docker.
+CMD ["npm", "start"]
 
 # docker build -t vrchat-jellyfin .
