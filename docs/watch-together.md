@@ -284,6 +284,16 @@ Aligned with [W3C Good Practices for Capability URLs](https://www.w3.org/TR/capa
 
 **Steelman / kill-criteria:** If seekable guest playback cannot be proven (A) within a short spike, pause implementation and reconsider temporary Jellyfin accounts + OpenWatchParty instead of shipping a broken HTML5 sync UX.
 
+### Results (2026-12-17, `vrchat-dev`)
+
+| ID | Verdict | Evidence |
+|----|---------|----------|
+| A | **FAIL** | Progressive `/v` returns `Accept-Ranges: none` and ignores `Range` (Jellyfin transcode). `static=true` returns **206** + byte ranges but serves MKV (not Chrome `<video>`). |
+| B | **PASS (edge)** | `Upgrade: websocket` on Bypass `/v/*` reaches Express (**404** app body, not Access **302/403**). Full **101** needs `/ws/watch/*` Bypass app at deploy. |
+| C | **PASS** | Three concurrent `/v` clients ~2 minutes, zero hard errors, p50 latency ~0.2s. |
+
+**Locked media decision:** Watch Together create prefers **OCI HLS fan-out + hls.js**. Progressive `/v` remains for VRChat mint, not HTML5 seek sync.
+
 ---
 
 ## 11. Acceptance criteria (implementation issue)
