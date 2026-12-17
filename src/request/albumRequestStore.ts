@@ -80,6 +80,10 @@ export class AlbumRequestStore {
         );
     }
 
+    getById(id: string): AlbumRequestRecord | undefined {
+        return this.read().requests.find((r) => r.id === id);
+    }
+
     add(input: {
         foreignAlbumId: string;
         title: string;

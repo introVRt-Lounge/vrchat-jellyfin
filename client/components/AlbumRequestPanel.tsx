@@ -1,5 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Button, Card, CardBody, Input } from '@heroui/react';
+import { Button, Card, CardBody, Checkbox, Input } from '@heroui/react';
+import {
+  parseAlbumReadyWatch,
+  serializeAlbumReadyWatch,
+  upsertAlbumReadyWatch,
+  ALBUM_READY_WATCH_STORAGE_KEY,
+} from '../../src/request/albumReadyNotify';
 
 interface LookupHit {
   foreignAlbumId: string;
@@ -15,12 +21,28 @@ interface AlbumRequestPanelProps {
   emphasize?: boolean;
 }
 
-type Phase = 'idle' | 'looking' | 'pick' | 'submitting' | 'done' | 'error';
+type Phase = 'idle' | 'looking' | 'pick' | 'confirmToast' | 'submitting' | 'done' | 'error';
+
+function rememberToastWatch(opts: {
+  requestId: string;
+  title: string;
+  artist: string | null;
+}) {
+  try {
+    const prev = parseAlbumReadyWatch(window.localStorage.getItem(ALBUM_READY_WATCH_STORAGE_KEY));
+    const next = upsertAlbumReadyWatch(prev, opts);
+    window.localStorage.setItem(ALBUM_READY_WATCH_STORAGE_KEY, serializeAlbumReadyWatch(next));
+  } catch {
+    /* private mode / quota - toast watcher simply won't fire */
+  }
+}
 
 function AlbumRequestPanel({ seedQuery = '', emphasize = false }: AlbumRequestPanelProps) {
   const [phase, setPhase] = useState<Phase>('idle');
   const [titleQuery, setTitleQuery] = useState(seedQuery);
   const [hits, setHits] = useState<LookupHit[]>([]);
+  const [pendingHit, setPendingHit] = useState<LookupHit | null>(null);
+  const [toastConfirmed, setToastConfirmed] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -41,6 +63,8 @@ function AlbumRequestPanel({ seedQuery = '', emphasize = false }: AlbumRequestPa
     setError(null);
     setMessage(null);
     setHits([]);
+    setPendingHit(null);
+    setToastConfirmed(false);
     try {
       const res = await fetch(`/api/album-requests/lookup?q=${encodeURIComponent(q)}`);
       const data = await res.json().catch(() => ({}));
@@ -61,22 +85,36 @@ function AlbumRequestPanel({ seedQuery = '', emphasize = false }: AlbumRequestPa
     }
   };
 
-  const submit = async (hit: LookupHit) => {
+  const askToastConfirm = (hit: LookupHit) => {
+    setPendingHit(hit);
+    setToastConfirmed(false);
+    setPhase('confirmToast');
+  };
+
+  const submit = async () => {
+    if (!pendingHit || !toastConfirmed) return;
     setPhase('submitting');
     setError(null);
     try {
       const res = await fetch('/api/album-requests', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ foreignAlbumId: hit.foreignAlbumId }),
+        body: JSON.stringify({ foreignAlbumId: pendingHit.foreignAlbumId }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(data.error || 'Request failed');
       }
+      if (typeof data.requestId === 'string' && data.requestId) {
+        rememberToastWatch({
+          requestId: data.requestId,
+          title: pendingHit.title,
+          artist: pendingHit.artist,
+        });
+      }
       setMessage(
         data.message ||
-          "Got it - we'll try to add that. Watch Listen for it shortly.",
+          "Got it - we'll toast on this page when the album is ready. Leave Listen open or come back later.",
       );
       setPhase('done');
     } catch (err) {
@@ -90,6 +128,8 @@ function AlbumRequestPanel({ seedQuery = '', emphasize = false }: AlbumRequestPa
     setError(null);
     setMessage(null);
     setHits([]);
+    setPendingHit(null);
+    setToastConfirmed(false);
     setTitleQuery(seedQuery);
   };
 
@@ -154,7 +194,7 @@ function AlbumRequestPanel({ seedQuery = '', emphasize = false }: AlbumRequestPa
                       <p className="text-xs text-amber-300 mt-1">May already be available</p>
                     )}
                   </div>
-                  <Button color="primary" size="sm" onPress={() => void submit(hit)}>
+                  <Button color="primary" size="sm" onPress={() => askToastConfirm(hit)}>
                     Request
                   </Button>
                 </CardBody>
@@ -164,6 +204,51 @@ function AlbumRequestPanel({ seedQuery = '', emphasize = false }: AlbumRequestPa
           <div className="text-center">
             <Button variant="ghost" onPress={reset}>
               Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {phase === 'confirmToast' && pendingHit && (
+        <div className="space-y-4 rounded-lg border border-gray-700 bg-gray-900/80 p-4">
+          <div>
+            <p className="font-medium text-gray-100">{pendingHit.title}</p>
+            <p className="text-sm text-gray-400">
+              {[pendingHit.artist, pendingHit.year].filter(Boolean).join(' · ')}
+            </p>
+          </div>
+          <p className="text-sm text-gray-300">
+            How you will be notified: a toast on this page when the album is ready. There is no
+            Discord ping for Listen requests. Leave this tab open, or come back to Listen later -
+            we will toast once it lands.
+          </p>
+          <Checkbox
+            isSelected={toastConfirmed}
+            onValueChange={setToastConfirmed}
+            size="sm"
+            classNames={{ label: 'text-sm text-gray-200' }}
+          >
+            I understand - toast on this page when it&apos;s ready
+          </Checkbox>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              color="primary"
+              size="sm"
+              isDisabled={!toastConfirmed}
+              onPress={() => void submit()}
+            >
+              Confirm and queue
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onPress={() => {
+                setPendingHit(null);
+                setToastConfirmed(false);
+                setPhase('pick');
+              }}
+            >
+              Back
             </Button>
           </div>
         </div>
