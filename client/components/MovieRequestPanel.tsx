@@ -1,5 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Button, Card, CardBody, Input } from '@heroui/react';
+import { Button, Card, CardBody, Checkbox, Input } from '@heroui/react';
+import {
+  MOVIE_READY_WATCH_STORAGE_KEY,
+  parseMovieReadyWatch,
+  serializeMovieReadyWatch,
+  upsertMovieReadyWatch,
+} from '../../src/request/movieReadyNotify';
 
 interface LookupHit {
   tmdbId: number;
@@ -16,17 +22,34 @@ interface MovieRequestPanelProps {
   emphasize?: boolean;
 }
 
-type Phase = 'idle' | 'looking' | 'pick' | 'submitting' | 'done' | 'error';
+type Phase = 'idle' | 'looking' | 'pick' | 'confirmToast' | 'submitting' | 'done' | 'error';
+
+function rememberToastWatch(opts: {
+  requestId: string;
+  title: string;
+  year: number | null;
+}) {
+  try {
+    const prev = parseMovieReadyWatch(
+      window.localStorage.getItem(MOVIE_READY_WATCH_STORAGE_KEY),
+    );
+    const next = upsertMovieReadyWatch(prev, opts);
+    window.localStorage.setItem(MOVIE_READY_WATCH_STORAGE_KEY, serializeMovieReadyWatch(next));
+  } catch {
+    /* private mode / quota */
+  }
+}
 
 function MovieRequestPanel({ seedQuery = '', emphasize = false }: MovieRequestPanelProps) {
   const [phase, setPhase] = useState<Phase>('idle');
   const [titleQuery, setTitleQuery] = useState(seedQuery);
   const [hits, setHits] = useState<LookupHit[]>([]);
+  const [pendingHit, setPendingHit] = useState<LookupHit | null>(null);
+  const [toastConfirmed, setToastConfirmed] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    // Keep idle field in sync with library search while the user has not started a flow.
     if (phase === 'idle') {
       setTitleQuery(seedQuery);
     }
@@ -43,6 +66,8 @@ function MovieRequestPanel({ seedQuery = '', emphasize = false }: MovieRequestPa
     setError(null);
     setMessage(null);
     setHits([]);
+    setPendingHit(null);
+    setToastConfirmed(false);
     try {
       const res = await fetch(`/api/movie-requests/lookup?q=${encodeURIComponent(q)}`);
       const data = await res.json().catch(() => ({}));
@@ -63,22 +88,36 @@ function MovieRequestPanel({ seedQuery = '', emphasize = false }: MovieRequestPa
     }
   };
 
-  const submit = async (hit: LookupHit) => {
+  const askToastConfirm = (hit: LookupHit) => {
+    setPendingHit(hit);
+    setToastConfirmed(false);
+    setPhase('confirmToast');
+  };
+
+  const submit = async () => {
+    if (!pendingHit || !toastConfirmed) return;
     setPhase('submitting');
     setError(null);
     try {
       const res = await fetch('/api/movie-requests', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tmdbId: hit.tmdbId }),
+        body: JSON.stringify({ tmdbId: pendingHit.tmdbId }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(data.error || 'Request failed');
       }
+      if (typeof data.requestId === 'string' && data.requestId) {
+        rememberToastWatch({
+          requestId: data.requestId,
+          title: pendingHit.title,
+          year: pendingHit.year,
+        });
+      }
       setMessage(
         data.message ||
-          "Got it — we'll try to add that. You'll get a ping when it's ready.",
+          "Got it - we'll toast on this page when it's ready, and ping Discord too.",
       );
       setPhase('done');
     } catch (err) {
@@ -92,6 +131,8 @@ function MovieRequestPanel({ seedQuery = '', emphasize = false }: MovieRequestPa
     setError(null);
     setMessage(null);
     setHits([]);
+    setPendingHit(null);
+    setToastConfirmed(false);
     setTitleQuery(seedQuery);
   };
 
@@ -131,7 +172,7 @@ function MovieRequestPanel({ seedQuery = '', emphasize = false }: MovieRequestPa
       {phase === 'pick' && (
         <div className="space-y-3">
           <p className="text-sm text-gray-300">
-            Is this the one? Pick a title — we will queue it without extra details.
+            Is this the one? Pick a title - we will queue it without extra details.
           </p>
           <div className="grid gap-3">
             {hits.map((hit) => (
@@ -156,7 +197,7 @@ function MovieRequestPanel({ seedQuery = '', emphasize = false }: MovieRequestPa
                       <p className="text-xs text-amber-300 mt-1">May already be available</p>
                     )}
                   </div>
-                  <Button color="primary" size="sm" onPress={() => void submit(hit)}>
+                  <Button color="primary" size="sm" onPress={() => askToastConfirm(hit)}>
                     Request
                   </Button>
                 </CardBody>
@@ -166,6 +207,51 @@ function MovieRequestPanel({ seedQuery = '', emphasize = false }: MovieRequestPa
           <div className="text-center">
             <Button variant="ghost" onPress={reset}>
               Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {phase === 'confirmToast' && pendingHit && (
+        <div className="space-y-4 rounded-lg border border-gray-700 bg-gray-900/80 p-4">
+          <div>
+            <p className="font-medium text-gray-100">
+              {pendingHit.title}
+              {pendingHit.year ? ` (${pendingHit.year})` : ''}
+            </p>
+          </div>
+          <p className="text-sm text-gray-300">
+            How you will be notified: a toast on this page when it&apos;s ready. Discord will also
+            get a ping (movies keep channel announcements). Leave this tab open, or come back later
+            - we will toast once it lands.
+          </p>
+          <Checkbox
+            isSelected={toastConfirmed}
+            onValueChange={setToastConfirmed}
+            size="sm"
+            classNames={{ label: 'text-sm text-gray-200' }}
+          >
+            I understand - toast on this page when it&apos;s ready
+          </Checkbox>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              color="primary"
+              size="sm"
+              isDisabled={!toastConfirmed}
+              onPress={() => void submit()}
+            >
+              Confirm and queue
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onPress={() => {
+                setPendingHit(null);
+                setToastConfirmed(false);
+                setPhase('pick');
+              }}
+            >
+              Back
             </Button>
           </div>
         </div>

@@ -13,7 +13,16 @@ export interface MovieRequestRecord {
     status: MovieRequestStatus;
     createdAt: string;
     availableAt: string | null;
+    /** When Discord ready ping was sent; toast can still fire while status is available. */
+    discordReadyPostedAt: string | null;
     notifiedAt: string | null;
+}
+
+export interface MovieRequestPublicRow {
+    id: string;
+    title: string;
+    year: number | null;
+    status: MovieRequestStatus;
 }
 
 interface StoreFile {
@@ -52,6 +61,15 @@ export class MovieRequestStore {
         return this.read().requests.filter((r) => r.status === "queued" || r.status === "available");
     }
 
+    listOpenPublic(): MovieRequestPublicRow[] {
+        return this.listPending().map((r) => ({
+            id: r.id,
+            title: r.title,
+            year: r.year,
+            status: r.status,
+        }));
+    }
+
     findOpen(tmdbId: number, discordUserId: string): MovieRequestRecord | undefined {
         return this.read().requests.find(
             (r) =>
@@ -59,6 +77,10 @@ export class MovieRequestStore {
                 r.discordUserId === discordUserId &&
                 (r.status === "queued" || r.status === "available"),
         );
+    }
+
+    getById(id: string): MovieRequestRecord | undefined {
+        return this.read().requests.find((r) => r.id === id);
     }
 
     add(input: {
@@ -81,6 +103,7 @@ export class MovieRequestStore {
             status: input.status || "queued",
             createdAt: now,
             availableAt: input.status === "available" || input.status === "notified" ? now : null,
+            discordReadyPostedAt: null,
             notifiedAt: input.status === "notified" ? now : null,
         };
         store.requests.push(record);
@@ -99,6 +122,16 @@ export class MovieRequestStore {
         if (row.status === "notified") return row;
         row.status = "available";
         row.availableAt = row.availableAt || new Date().toISOString();
+        if (row.discordReadyPostedAt === undefined) row.discordReadyPostedAt = null;
+        this.write(store);
+        return row;
+    }
+
+    markDiscordReadyPosted(id: string): MovieRequestRecord | null {
+        const store = this.read();
+        const row = store.requests.find((r) => r.id === id);
+        if (!row) return null;
+        row.discordReadyPostedAt = row.discordReadyPostedAt || new Date().toISOString();
         this.write(store);
         return row;
     }
@@ -109,6 +142,7 @@ export class MovieRequestStore {
         if (!row) return null;
         row.status = "notified";
         row.availableAt = row.availableAt || new Date().toISOString();
+        if (row.discordReadyPostedAt === undefined) row.discordReadyPostedAt = null;
         row.notifiedAt = new Date().toISOString();
         this.write(store);
         return row;

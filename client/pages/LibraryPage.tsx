@@ -4,6 +4,7 @@ import { Input, Card, CardBody, Button } from '@heroui/react';
 import { MagnifyingGlassIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import SubtitleModal from '../components/SubtitleModal';
 import MovieRequestPanel from '../components/MovieRequestPanel';
+import MovieReadyToastWatcher from '../components/MovieReadyToastWatcher';
 import { fetchUiConfig } from '../uiConfig';
 import { resolveLibraryItemAction } from '../../src/jellyfin/browseNav';
 import { filterCatalogByQuery } from '../../src/jellyfin/catalogSearch';
@@ -296,6 +297,8 @@ function LibraryPage() {
           </Button>
         </div>
       )}
+
+      {movieRequestsEnabled && libraryType !== 'TvShows' && <MovieReadyToastWatcher />}
 
       {movieRequestsEnabled &&
         libraryType !== 'TvShows' &&
