@@ -76,7 +76,7 @@ function AlbumRequestPanel({ seedQuery = '', emphasize = false }: AlbumRequestPa
       }
       setMessage(
         data.message ||
-          "Got it - we'll try to add that. You'll get a ping when it's ready.",
+          "Got it - we'll try to add that. Watch Listen for it shortly.",
       );
       setPhase('done');
     } catch (err) {

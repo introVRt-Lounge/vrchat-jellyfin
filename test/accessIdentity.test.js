@@ -186,7 +186,6 @@ describe("album lookup identity", () => {
                 lookup: async () => [],
             },
             store: null,
-            webhookUrl: null,
         });
         const server = http.createServer(app);
         await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));

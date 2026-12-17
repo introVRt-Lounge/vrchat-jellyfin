@@ -1,7 +1,6 @@
 import express from "express";
 import { identityFromRequest } from "./accessIdentity";
 import { AlbumRequestStore } from "./albumRequestStore";
-import { postAlbumRequestQueued } from "./discordNotify";
 import { LidarrClient } from "./lidarrClient";
 import fetch from "node-fetch";
 
@@ -31,7 +30,6 @@ export function mountAlbumRequestRoutes(
         enabled: boolean;
         lidarr: LidarrClient | null;
         store: AlbumRequestStore | null;
-        webhookUrl: string | null;
     },
 ): void {
     app.get("/api/album-requests/status", (_req, res) => {
@@ -139,7 +137,7 @@ export function mountAlbumRequestRoutes(
     });
 
     app.post("/api/album-requests", async (req, res) => {
-        if (!opts.enabled || !opts.lidarr || !opts.store || !opts.webhookUrl) {
+        if (!opts.enabled || !opts.lidarr || !opts.store) {
             res.status(503).json({ error: "Album requests are not configured." });
             return;
         }
@@ -161,7 +159,7 @@ export function mountAlbumRequestRoutes(
         if (existingOpen) {
             res.json({
                 ok: true,
-                message: "We already have your request. We'll ping this channel when it's ready.",
+                message: "We already have your request. Watch Listen for it shortly.",
                 requestId: existingOpen.id,
             });
             return;
@@ -188,21 +186,9 @@ export function mountAlbumRequestRoutes(
                 status: "queued",
             });
 
-            try {
-                await postAlbumRequestQueued({
-                    webhookUrl: opts.webhookUrl,
-                    discordUserId: identity.discordUserId,
-                    title: result.album.title,
-                    artist: result.album.artist,
-                    year: result.album.year,
-                });
-            } catch (notifyErr) {
-                console.error("album request queued notify failed");
-            }
-
             res.json({
                 ok: true,
-                message: "Got it - we'll try to add that. You'll get a ping here when it's ready.",
+                message: "Got it - we'll try to add that. Watch Listen for it shortly.",
                 requestId: record.id,
             });
         } catch (err) {

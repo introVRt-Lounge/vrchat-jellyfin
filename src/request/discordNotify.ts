@@ -38,35 +38,6 @@ export async function postMovieRequestReady(opts: {
     await postWebhook(opts.webhookUrl, content, opts.discordUserId);
 }
 
-function albumLabel(title: string, artist: string | null, year: number | null): string {
-    const bits = [artist, title, year ? `(${year})` : null].filter(Boolean);
-    return bits.join(" - ");
-}
-
-export async function postAlbumRequestQueued(opts: {
-    webhookUrl: string;
-    discordUserId: string;
-    title: string;
-    artist: string | null;
-    year: number | null;
-}): Promise<void> {
-    const label = albumLabel(opts.title, opts.artist, opts.year);
-    const content = `<@${opts.discordUserId}> requested **${escapeDiscord(label)}** - queued for Listen.`;
-    await postWebhook(opts.webhookUrl, content, opts.discordUserId);
-}
-
-export async function postAlbumRequestReady(opts: {
-    webhookUrl: string;
-    discordUserId: string;
-    title: string;
-    artist: string | null;
-    year: number | null;
-}): Promise<void> {
-    const label = albumLabel(opts.title, opts.artist, opts.year);
-    const content = `<@${opts.discordUserId}> - **${escapeDiscord(label)}** is ready in Listen.`;
-    await postWebhook(opts.webhookUrl, content, opts.discordUserId);
-}
-
 async function postWebhook(webhookUrl: string, content: string, userId: string): Promise<void> {
     const res = await fetch(webhookUrl, {
         method: "POST",

@@ -1,11 +1,9 @@
 import { AlbumRequestStore } from "./albumRequestStore";
-import { postAlbumRequestReady } from "./discordNotify";
 import { LidarrClient } from "./lidarrClient";
 
 export function startAlbumRequestPoller(opts: {
     store: AlbumRequestStore;
     lidarr: LidarrClient;
-    webhookUrl: string;
     pollMs: number;
 }): { stop: () => void } {
     let stopped = false;
@@ -26,13 +24,7 @@ export function startAlbumRequestPoller(opts: {
                     }
                 }
                 if (current.status === "available") {
-                    await postAlbumRequestReady({
-                        webhookUrl: opts.webhookUrl,
-                        discordUserId: current.discordUserId,
-                        title: current.title,
-                        artist: current.artist,
-                        year: current.year,
-                    });
+                    // Listen album requests stay quiet in Discord; movie/TV still announce.
                     opts.store.markNotified(current.id);
                 }
             }
