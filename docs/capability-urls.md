@@ -4,6 +4,8 @@ Public `/v/:id` links are **capability URLs** (W3C TAG finding): possession of t
 
 Album Listen mints use the same `/v/:id` path. Those records point at a baked still-art MP4 on the data volume (`audio-bakes/`). After the URL TTL the file is deleted with the capability. Remint from the album page.
 
+**Watch Together** (planned) reuses the same `/v/:id` media capabilities inside a web sync session with a separate join URL. See [docs/watch-together.md](watch-together.md).
+
 ## Auth lifecycle
 
 | Layer | What | Lifetime | After expiry |
