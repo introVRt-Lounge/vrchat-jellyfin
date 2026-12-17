@@ -6,8 +6,6 @@ import {
   ModalBody,
   ModalFooter,
   Button,
-  Card,
-  CardBody,
   RadioGroup,
   Radio,
   Select,
@@ -37,6 +35,12 @@ interface SubtitleModalProps {
   subtitles: Subtitle[];
 }
 
+/** Share destination — pick first; the rest of the form follows. */
+type ShareMode = 'vrchat' | 'watchTogether';
+
+/** VRChat only: 1–2 → proxy; 3+ → OCI HLS fan-out. */
+type AudienceSize = 'friends' | 'group';
+
 function formatSize(bytes: number | null): string | null {
   if (bytes == null || !Number.isFinite(bytes) || bytes <= 0) return null;
   const gib = bytes / (1024 * 1024 * 1024);
@@ -48,8 +52,10 @@ function sourceKey(source: MediaSourceOption, index: number): string {
   return source.id || `default-${index}`;
 }
 
-/** 1–2 people → proxy; 3+ → OCI HLS fan-out. */
-type AudienceSize = 'friends' | 'group';
+function languageLabel(language: string): string {
+  if (!language || language === 'Unknown') return 'Unknown language';
+  return language;
+}
 
 function AudienceFlowDiagram() {
   return (
@@ -77,7 +83,9 @@ function SubtitleModal({
   itemName,
   subtitles: subtitlesProp = [],
 }: SubtitleModalProps) {
+  const [shareMode, setShareMode] = useState<ShareMode | null>(null);
   const [selectedSubtitleIndex, setSelectedSubtitleIndex] = useState<number | null>(null);
+  const [subtitleChosen, setSubtitleChosen] = useState(false);
   const [generatedUrl, setGeneratedUrl] = useState<string>('');
   const [expiresAt, setExpiresAt] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -113,7 +121,9 @@ function SubtitleModal({
 
   useEffect(() => {
     if (!isOpen) return;
+    setShareMode(null);
     setSelectedSubtitleIndex(null);
+    setSubtitleChosen(false);
     setGeneratedUrl('');
     setExpiresAt(null);
     setError(null);
@@ -133,7 +143,6 @@ function SubtitleModal({
       setFanoutEnabled(cfg.ociHlsFanoutEnabled);
       setFanoutMaxSeconds(cfg.ociHlsMaxSeconds);
     });
-    // List/search no longer ships MediaStreams — load once when minting.
     setLoadingSubtitles(true);
     fetch(`/items/${itemId}/details`)
       .then(async (res) => {
@@ -174,7 +183,6 @@ function SubtitleModal({
       .catch((err) => {
         if (cancelled) return;
         console.error('Error loading item details:', err);
-        // Keep any prop fallback; still allow "No Subtitles" mint.
       })
       .finally(() => {
         if (!cancelled) setLoadingSubtitles(false);
@@ -182,49 +190,30 @@ function SubtitleModal({
     return () => {
       cancelled = true;
     };
-    // Intentionally omit subtitlesProp — parents pass a fresh [] each render.
   }, [isOpen, itemId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!selectedSource) return;
     setSubtitles(selectedSource.subtitles);
     setSelectedSubtitleIndex(null);
+    setSubtitleChosen(false);
     setGeneratedUrl('');
   }, [selectedSourceKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const getLanguageFlag = (language: string) => {
-    const flagMap: { [key: string]: string } = {
-      en: '🇺🇸',
-      es: '🇪🇸',
-      fr: '🇫🇷',
-      de: '🇩🇪',
-      it: '🇮🇹',
-      pt: '🇵🇹',
-      ru: '🇷🇺',
-      ja: '🇯🇵',
-      ko: '🇰🇷',
-      zh: '🇨🇳',
-      ar: '🇸🇦',
-      hi: '🇮🇳',
-    };
-    return flagMap[language.toLowerCase()] || '🏳️';
-  };
-
-  const handleSubtitleSelect = async (subtitleIndex: number | null) => {
+  const mintVrchatLink = async () => {
     setLoading(true);
     setError(null);
     setFanoutProgress(null);
 
     const mediaSourceId = selectedSource?.id || undefined;
+    const subtitleIndex = subtitleChosen ? selectedSubtitleIndex : null;
 
     try {
       if (useFanout) {
         setFanoutProgress('Starting group bake…');
         const response = await fetch(`/i/${itemId}/fanout`, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             subtitleStreamIndex: subtitleIndex,
             mediaSourceId,
@@ -236,7 +225,6 @@ function SubtitleModal({
           throw new Error(accepted.error || `Fan-out publish failed: ${response.status}`);
         }
 
-        // Async: 202 + poll until ready VOD. Never copy at playable (live-edge).
         let data = accepted as Record<string, unknown>;
         const needsPoll =
           response.status === 202 || (!data.playlistUrl && Boolean(data.jobId));
@@ -292,7 +280,6 @@ function SubtitleModal({
         setFanoutProgress(null);
         setGeneratedUrl(url);
         setExpiresAt(null);
-        setSelectedSubtitleIndex(subtitleIndex);
 
         if (navigator.clipboard) {
           await navigator.clipboard.writeText(url);
@@ -304,9 +291,7 @@ function SubtitleModal({
 
       const response = await fetch(`/i/${itemId}`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           subtitleStreamIndex: subtitleIndex,
           ttlHours,
@@ -324,7 +309,6 @@ function SubtitleModal({
 
       setGeneratedUrl(url);
       setExpiresAt(typeof data.expiresAt === 'string' ? data.expiresAt : null);
-      setSelectedSubtitleIndex(subtitleIndex);
 
       if (navigator.clipboard) {
         await navigator.clipboard.writeText(url);
@@ -341,14 +325,6 @@ function SubtitleModal({
       );
     } finally {
       setLoading(false);
-    }
-  };
-
-  const copyToClipboard = async () => {
-    if (generatedUrl && navigator.clipboard) {
-      await navigator.clipboard.writeText(generatedUrl);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 3000);
     }
   };
 
@@ -384,7 +360,6 @@ function SubtitleModal({
         joinReady,
         prepareLabel: data.prepare?.label,
       });
-      // Open host player immediately so they see the prepare pie; guest link waits.
       window.open(hostUrl, '_blank');
     } catch (err) {
       console.error('Watch Together create failed:', err);
@@ -396,7 +371,6 @@ function SubtitleModal({
     }
   };
 
-  // Poll until joinReady — guest URL is withheld while the bake is still unplayable.
   useEffect(() => {
     if (!watchTogether?.sessionId || watchTogether.joinReady) return;
     let cancelled = false;
@@ -439,12 +413,27 @@ function SubtitleModal({
     };
   }, [watchTogether?.sessionId, watchTogether?.joinReady]);
 
+  const copyToClipboard = async () => {
+    if (generatedUrl && navigator.clipboard) {
+      await navigator.clipboard.writeText(generatedUrl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 3000);
+    }
+  };
+
   const expiresLabel = expiresAt
     ? new Date(expiresAt).toLocaleString(undefined, {
         dateStyle: 'medium',
         timeStyle: 'short',
       })
     : null;
+
+  const subtitleSelectValue =
+    !subtitleChosen
+      ? ''
+      : selectedSubtitleIndex == null
+        ? 'none'
+        : String(selectedSubtitleIndex);
 
   return (
     <Modal
@@ -459,266 +448,32 @@ function SubtitleModal({
     >
       <ModalContent>
         <ModalHeader>
-          <h2 className="text-xl font-bold">Share a watch link</h2>
+          <h2 className="text-xl font-bold">Share</h2>
         </ModalHeader>
 
         <ModalBody>
-          <div className="mb-4 shrink-0">
-            <h3 className="font-semibold mb-2">{itemName}</h3>
-            <p className="text-sm text-gray-400">
-              {mediaSources.length > 1
-                ? 'Pick the file/version, then a subtitle track (or none).'
-                : 'Choose subtitle track or select "No Subtitles"'}
-            </p>
+          <div className="mb-2 shrink-0">
+            <h3 className="font-semibold">{itemName}</h3>
             {loadingSubtitles && (
-              <p className="text-xs text-gray-500 mt-1">Loading versions and subtitle tracks…</p>
+              <p className="text-xs text-gray-500 mt-1">Loading versions and tracks…</p>
             )}
           </div>
 
-          {!generatedUrl ? (
-            <div className="flex min-h-0 flex-col gap-3">
-              {mediaSources.length > 1 && (
-                <Select
-                  label="Version / file"
-                  aria-label="Media version"
-                  selectedKeys={selectedSourceKey ? new Set([selectedSourceKey]) : new Set()}
-                  onSelectionChange={(keys) => {
-                    const key = Array.from(keys as Set<string>)[0];
-                    if (key) setSelectedSourceKey(key);
-                  }}
-                  size="sm"
-                  className="shrink-0"
-                  description="Multiple files exist for this title (e.g. Remux vs commentary)."
-                >
-                  {mediaSources.map((s, i) => {
-                    const key = sourceKey(s, i);
-                    const size = formatSize(s.sizeBytes);
-                    const text = size ? `${s.label} (${size})` : s.label;
-                    return (
-                      <SelectItem key={key} textValue={text}>
-                        {text}
-                      </SelectItem>
-                    );
-                  })}
-                </Select>
-              )}
-
-              <div className="shrink-0 space-y-2 rounded-lg border border-violet-800/60 bg-violet-950/20 p-3">
-                <p className="text-sm font-medium text-violet-200">Watch Together</p>
-                <p className="text-xs text-gray-400">
-                  Browser sync room for one movie/episode. Guests join without Access or
-                  Jellyfin login. Always uses seekable HLS fan-out (the 1–2 vs group
-                  radio below is only for VRChat mint links). Guest link appears only
-                  once the stream is playable.
-                </p>
-                <Button
-                  size="sm"
-                  color="secondary"
-                  isLoading={watchLoading}
-                  onPress={() => void startWatchTogether()}
-                >
-                  Start Watch Together
-                </Button>
-                {watchTogether && (
-                  <div className="space-y-2 text-xs">
-                    <label className="block text-amber-200/90">
-                      Host URL (keep private)
-                      <input
-                        className="mt-1 w-full rounded bg-gray-900 border border-amber-700/50 px-2 py-1 font-mono"
-                        readOnly
-                        value={watchTogether.hostUrl}
-                        onClick={(e) => (e.target as HTMLInputElement).select()}
-                      />
-                    </label>
-                    <Button
-                      size="sm"
-                      variant="flat"
-                      onPress={() => window.open(watchTogether.hostUrl, '_blank')}
-                    >
-                      Open host player
-                    </Button>
-                    {watchTogether.joinReady && watchTogether.joinUrl ? (
-                      <label className="block text-emerald-200/90">
-                        Guest join URL (ready)
-                        <input
-                          className="mt-1 w-full rounded bg-gray-900 border border-emerald-700/50 px-2 py-1 font-mono"
-                          readOnly
-                          value={watchTogether.joinUrl}
-                          onClick={(e) => (e.target as HTMLInputElement).select()}
-                        />
-                      </label>
-                    ) : (
-                      <p className="text-violet-200/90">
-                        Baking seekable HLS
-                        {watchTogether.prepareLabel
-                          ? ` — ${watchTogether.prepareLabel}`
-                          : '…'}{' '}
-                        Guest link unlocks when playable.
-                      </p>
-                    )}
-                    {copied && watchTogether.joinReady && (
-                      <p className="text-green-400">Guest link copied</p>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {fanoutEnabled && (
-                <div className="shrink-0 space-y-2 rounded-lg border border-gray-700 bg-gray-800/40 p-3">
-                  <RadioGroup
-                    label="Who's watching?"
-                    description="Just you and a friend, or do you have a group?"
-                    value={audience}
-                    onValueChange={(v) => {
-                      if (v === 'friends' || v === 'group') setAudience(v);
-                    }}
-                    size="sm"
-                    orientation="vertical"
-                  >
-                    <Radio value="friends">
-                      Just you and a friend (1–2)
-                    </Radio>
-                    <Radio value="group">A group (3+)</Radio>
-                  </RadioGroup>
-
-                  <details className="text-xs text-gray-400">
-                    <summary className="cursor-pointer text-gray-300 hover:text-white">
-                      Why does this matter?
-                    </summary>
-                    <div className="mt-2 space-y-2 text-gray-400">
-                      <p>
-                        You are minting a link that lasts about a day so someone
-                        can go watch. One or two people can stream through our
-                        proxy. A group of three or more would hammer that path
-                        once each - so we bake the video once, put it on Object
-                        Storage, and everyone pulls the same playlist.
-                      </p>
-                      <AudienceFlowDiagram />
-                    </div>
-                  </details>
-
-                  {/* Clip cap is a spike/dev safety rail (OCI_HLS_MAX_SECONDS), not prod UX. */}
-                  {fanoutMaxSeconds > 0 && (
-                    <p className="text-xs text-amber-400/80">
-                      Dev only: group bake is capped at the first{' '}
-                      {fanoutMaxSeconds} seconds of the title.
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {!useFanout && (
-                <Select
-                  label="URL lifetime"
-                  aria-label="Stream URL lifetime"
-                  selectedKeys={new Set([String(ttlHours)])}
-                  onSelectionChange={(keys) => {
-                    const key = Array.from(keys as Set<string>)[0];
-                    const n = Number(key);
-                    if (Number.isFinite(n) && n > 0) setTtlHours(n);
-                  }}
-                  size="sm"
-                  className="max-w-xs shrink-0"
-                  description={
-                    extendedGated
-                      ? 'Longer than default may require an admin Discord role.'
-                      : 'After this time the stream URL stops working — remint from here.'
-                  }
-                >
-                  {durations.map((d) => (
-                    <SelectItem key={String(d.hours)} textValue={d.label}>
-                      {d.label}
-                      {d.extended ? ' (extended)' : ''}
-                    </SelectItem>
-                  ))}
-                </Select>
-              )}
-
-              {useFanout && (
-                <p className="shrink-0 text-xs text-amber-400/90">
-                  Group link is copied only when the full movie bake finishes
-                  (seekable VOD). In VRChat use Stream mode, not Video. Link
-                  lasts about a day on Object Storage - not the proxy path.
-                </p>
-              )}
-              {fanoutProgress && (
-                <p className="shrink-0 text-xs text-blue-300" role="status">
-                  {fanoutProgress}
-                </p>
-              )}
-
-              <div
-                className="min-h-0 max-h-[min(50dvh,24rem)] space-y-3 overflow-y-auto overscroll-contain pr-1"
-                role="listbox"
-                aria-label="Subtitle tracks"
-              >
-                <Card
-                  isPressable
-                  className="hover:bg-gray-700 transition-colors"
-                  onPress={() => handleSubtitleSelect(null)}
-                >
-                  <CardBody className="py-3">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-3">
-                        <span className="text-lg">🏳️</span>
-                        <span className="font-medium">No Subtitles</span>
-                      </div>
-                      {loading && selectedSubtitleIndex === null && (
-                        <div className="animate-spin rounded-full h-4 w-4 border-2 border-blue-500 border-t-transparent"></div>
-                      )}
-                    </div>
-                  </CardBody>
-                </Card>
-
-                {subtitles.map((subtitle) => (
-                  <Card
-                    key={subtitle.index}
-                    isPressable
-                    className="hover:bg-gray-700 transition-colors"
-                    onPress={() => handleSubtitleSelect(subtitle.index)}
-                  >
-                    <CardBody className="py-3">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-3">
-                          <span className="text-lg">{getLanguageFlag(subtitle.language)}</span>
-                          <div>
-                            <span className="font-medium capitalize">
-                              {subtitle.language === 'Unknown'
-                                ? 'Unknown Language'
-                                : subtitle.language}
-                            </span>
-                            <span className="text-sm text-gray-400 ml-2">
-                              (Track {subtitle.index})
-                            </span>
-                          </div>
-                        </div>
-                        {loading && selectedSubtitleIndex === subtitle.index && (
-                          <div className="animate-spin rounded-full h-4 w-4 border-2 border-blue-500 border-t-transparent"></div>
-                        )}
-                      </div>
-                    </CardBody>
-                  </Card>
-                ))}
-              </div>
-
-              {error && (
-                <div className="shrink-0 p-3 bg-red-900/20 border border-red-600 rounded-lg">
-                  <p className="text-red-400 text-sm">{error}</p>
-                </div>
-              )}
-            </div>
-          ) : (
+          {/* Result: VRChat mint done */}
+          {shareMode === 'vrchat' && generatedUrl ? (
             <div className="space-y-4">
               <div className="p-4 bg-green-900/20 border border-green-600 rounded-lg">
                 <div className="flex items-center gap-2 mb-2">
                   <span className="text-green-400">✓</span>
                   <span className="font-medium text-green-400">
-                    {copied ? 'Copied to clipboard!' : 'URL generated successfully'}
+                    {copied ? 'Copied to clipboard!' : 'VRChat link ready'}
                   </span>
                 </div>
                 <p className="text-sm text-gray-300 mb-3">
-                  Paste into VRChat. If the player has Video vs Stream, pick
-                  Stream. Start after the bake shows Ready so scrub works.
+                  Paste into VRChat. If the player has Video vs Stream, pick Stream.
+                  {useFanout
+                    ? ' Start after the bake shows Ready so scrub works.'
+                    : ''}
                 </p>
                 <div className="flex gap-2">
                   <input
@@ -739,19 +494,272 @@ function SubtitleModal({
                 </div>
                 {expiresLabel && (
                   <p className="text-xs text-gray-400 mt-3">
-                    Expires {expiresLabel}. After that, remint a new URL here — no refresh.
+                    Expires {expiresLabel}. After that, remint here.
                   </p>
                 )}
                 {!expiresLabel && generatedUrl.includes('objectstorage') && (
                   <p className="text-xs text-gray-400 mt-3">
-                    Object Storage fan-out URL. Lifetime follows the bucket lifecycle
-                    (~1 day) — remint when gone.
+                    Object Storage fan-out. Lifetime follows bucket lifecycle (~1 day).
                   </p>
                 )}
               </div>
+            </div>
+          ) : (
+            <div className="flex min-h-0 flex-col gap-4">
+              {/* 1. Destination */}
+              <RadioGroup
+                label="Where is this going?"
+                description="VRChat paste link, or a browser sync room."
+                value={shareMode ?? ''}
+                onValueChange={(v) => {
+                  if (v === 'vrchat' || v === 'watchTogether') {
+                    setShareMode(v);
+                    setGeneratedUrl('');
+                    setWatchTogether(null);
+                    setError(null);
+                    setFanoutProgress(null);
+                  }
+                }}
+                size="sm"
+                orientation="vertical"
+              >
+                <Radio value="vrchat">VRChat cinema (paste link)</Radio>
+                <Radio value="watchTogether">Watch Together (browser sync)</Radio>
+              </RadioGroup>
+
+              {shareMode && (
+                <>
+                  {/* 2. Common: version */}
+                  {mediaSources.length > 1 && (
+                    <Select
+                      label="Version / file"
+                      aria-label="Media version"
+                      selectedKeys={
+                        selectedSourceKey ? new Set([selectedSourceKey]) : new Set()
+                      }
+                      onSelectionChange={(keys) => {
+                        const key = Array.from(keys as Set<string>)[0];
+                        if (key) setSelectedSourceKey(key);
+                      }}
+                      size="sm"
+                      description="Multiple files for this title (e.g. Remux vs commentary)."
+                    >
+                      {mediaSources.map((s, i) => {
+                        const key = sourceKey(s, i);
+                        const size = formatSize(s.sizeBytes);
+                        const text = size ? `${s.label} (${size})` : s.label;
+                        return (
+                          <SelectItem key={key} textValue={text}>
+                            {text}
+                          </SelectItem>
+                        );
+                      })}
+                    </Select>
+                  )}
+
+                  {/* 2. Common: subtitles (select, do not mint yet) */}
+                  <Select
+                    label="Subtitles"
+                    aria-label="Subtitle track"
+                    selectedKeys={
+                      subtitleSelectValue ? new Set([subtitleSelectValue]) : new Set()
+                    }
+                    onSelectionChange={(keys) => {
+                      const key = Array.from(keys as Set<string>)[0];
+                      if (!key) return;
+                      setSubtitleChosen(true);
+                      setSelectedSubtitleIndex(key === 'none' ? null : Number(key));
+                    }}
+                    size="sm"
+                    description={
+                      shareMode === 'watchTogether'
+                        ? 'Burned into the Watch Together bake when the pipeline supports it.'
+                        : 'Burned into the stream for the headset.'
+                    }
+                  >
+                    <SelectItem key="none" textValue="No subtitles">
+                      No subtitles
+                    </SelectItem>
+                    {subtitles.map((s) => (
+                      <SelectItem
+                        key={String(s.index)}
+                        textValue={`${languageLabel(s.language)} (track ${s.index})`}
+                      >
+                        {languageLabel(s.language)} (track {s.index})
+                      </SelectItem>
+                    ))}
+                  </Select>
+
+                  {/* 2. Common: TTL — both paths */}
+                  {(shareMode === 'watchTogether' ||
+                    (shareMode === 'vrchat' && !useFanout)) && (
+                    <Select
+                      label="Link lifetime"
+                      aria-label="Link lifetime"
+                      selectedKeys={new Set([String(ttlHours)])}
+                      onSelectionChange={(keys) => {
+                        const key = Array.from(keys as Set<string>)[0];
+                        const n = Number(key);
+                        if (Number.isFinite(n) && n > 0) setTtlHours(n);
+                      }}
+                      size="sm"
+                      className="max-w-xs"
+                      description={
+                        extendedGated
+                          ? 'Longer than default may require an admin Discord role.'
+                          : 'After this, remint from here.'
+                      }
+                    >
+                      {durations.map((d) => (
+                        <SelectItem key={String(d.hours)} textValue={d.label}>
+                          {d.label}
+                          {d.extended ? ' (extended)' : ''}
+                        </SelectItem>
+                      ))}
+                    </Select>
+                  )}
+
+                  {/* 3a. VRChat-only: audience */}
+                  {shareMode === 'vrchat' && fanoutEnabled && (
+                    <div className="space-y-2 rounded-lg border border-teal-800/50 bg-teal-950/15 p-3">
+                      <RadioGroup
+                        label="Who's watching in VRChat?"
+                        description="How many headsets will paste this link."
+                        value={audience}
+                        onValueChange={(v) => {
+                          if (v === 'friends' || v === 'group') setAudience(v);
+                        }}
+                        size="sm"
+                        orientation="vertical"
+                      >
+                        <Radio value="friends">Just you and a friend (1–2)</Radio>
+                        <Radio value="group">A group (3+)</Radio>
+                      </RadioGroup>
+                      <details className="text-xs text-gray-400">
+                        <summary className="cursor-pointer text-gray-300 hover:text-white">
+                          Why does this matter?
+                        </summary>
+                        <div className="mt-2 space-y-2">
+                          <p>
+                            One or two can use the live proxy. Three or more would
+                            hammer it - we bake once to Object Storage instead.
+                          </p>
+                          <AudienceFlowDiagram />
+                        </div>
+                      </details>
+                      {useFanout && (
+                        <p className="text-xs text-amber-400/90">
+                          Group link copies only when the full seekable bake finishes.
+                          In VRChat use Stream mode.
+                          {fanoutMaxSeconds > 0
+                            ? ` Dev cap: first ${fanoutMaxSeconds}s.`
+                            : ''}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {/* 3b. Watch Together path */}
+                  {shareMode === 'watchTogether' && (
+                    <div className="space-y-2 rounded-lg border border-violet-800/60 bg-violet-950/20 p-3">
+                      <p className="text-sm text-violet-100">
+                        Browser sync room. Guests need no Access or Jellyfin login.
+                        Always seekable HLS. Host opens first; guest link unlocks when
+                        playable (they can watch while encode finishes).
+                      </p>
+                      {!watchTogether ? (
+                        <Button
+                          color="secondary"
+                          isLoading={watchLoading}
+                          isDisabled={!subtitleChosen}
+                          onPress={() => void startWatchTogether()}
+                        >
+                          Start Watch Together
+                        </Button>
+                      ) : (
+                        <div className="space-y-2 text-xs">
+                          <label className="block text-amber-200/90">
+                            Host URL (keep private)
+                            <input
+                              className="mt-1 w-full rounded bg-gray-900 border border-amber-700/50 px-2 py-1 font-mono"
+                              readOnly
+                              value={watchTogether.hostUrl}
+                              onClick={(e) =>
+                                (e.target as HTMLInputElement).select()
+                              }
+                            />
+                          </label>
+                          <Button
+                            size="sm"
+                            variant="flat"
+                            onPress={() =>
+                              window.open(watchTogether.hostUrl, '_blank')
+                            }
+                          >
+                            Open host player
+                          </Button>
+                          {watchTogether.joinReady && watchTogether.joinUrl ? (
+                            <label className="block text-emerald-200/90">
+                              Guest join URL
+                              <input
+                                className="mt-1 w-full rounded bg-gray-900 border border-emerald-700/50 px-2 py-1 font-mono"
+                                readOnly
+                                value={watchTogether.joinUrl}
+                                onClick={(e) =>
+                                  (e.target as HTMLInputElement).select()
+                                }
+                              />
+                            </label>
+                          ) : (
+                            <p className="text-violet-200/90">
+                              Baking
+                              {watchTogether.prepareLabel
+                                ? ` — ${watchTogether.prepareLabel}`
+                                : '…'}{' '}
+                              Guest link unlocks when playable.
+                            </p>
+                          )}
+                          {copied && watchTogether.joinReady && (
+                            <p className="text-green-400">Guest link copied</p>
+                          )}
+                        </div>
+                      )}
+                      {!subtitleChosen && (
+                        <p className="text-xs text-gray-500">
+                          Pick a subtitle option above (No subtitles is fine).
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {/* 4. VRChat primary action */}
+                  {shareMode === 'vrchat' && !generatedUrl && (
+                    <div className="space-y-2">
+                      <Button
+                        color="primary"
+                        isLoading={loading}
+                        isDisabled={!subtitleChosen}
+                        onPress={() => void mintVrchatLink()}
+                      >
+                        {useFanout ? 'Bake VRChat group link' : 'Mint VRChat link'}
+                      </Button>
+                      {!subtitleChosen && (
+                        <p className="text-xs text-gray-500">
+                          Pick a subtitle option above (No subtitles is fine).
+                        </p>
+                      )}
+                      {fanoutProgress && (
+                        <p className="text-xs text-blue-300" role="status">
+                          {fanoutProgress}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
 
               {error && (
-                <div className="p-3 bg-red-900/20 border border-red-600 rounded-lg">
+                <div className="shrink-0 p-3 bg-red-900/20 border border-red-600 rounded-lg">
                   <p className="text-red-400 text-sm">{error}</p>
                 </div>
               )}
@@ -760,8 +768,22 @@ function SubtitleModal({
         </ModalBody>
 
         <ModalFooter>
+          {shareMode && (
+            <Button
+              variant="light"
+              onPress={() => {
+                setShareMode(null);
+                setGeneratedUrl('');
+                setWatchTogether(null);
+                setError(null);
+                setFanoutProgress(null);
+              }}
+            >
+              Back
+            </Button>
+          )}
           <Button variant="ghost" onPress={onClose}>
-            {generatedUrl ? 'Close' : 'Cancel'}
+            {generatedUrl || watchTogether ? 'Close' : 'Cancel'}
           </Button>
         </ModalFooter>
       </ModalContent>
