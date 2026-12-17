@@ -51,7 +51,6 @@ export function initMovieRequests(app: express.Express): { stop: () => void } {
 export function initAlbumRequests(app: express.Express): { stop: () => void } {
     const feature = buildAlbumRequestFeatureConfig();
     const lidarrCfg = readLidarrConfig();
-    const discordCfg = readDiscordNotifyConfig();
     const lidarr = lidarrCfg ? new LidarrClient(lidarrCfg) : null;
     const store = feature.enabled ? new AlbumRequestStore(defaultAlbumRequestStorePath()) : null;
 
@@ -59,11 +58,10 @@ export function initAlbumRequests(app: express.Express): { stop: () => void } {
         enabled: feature.enabled,
         lidarr,
         store,
-        webhookUrl: discordCfg?.webhookUrl || null,
     });
 
-    if (!feature.enabled || !lidarr || !store || !discordCfg) {
-        console.log("Album requests disabled (need album catalog + request webhook)");
+    if (!feature.enabled || !lidarr || !store) {
+        console.log("Album requests disabled (need album catalog)");
         return { stop: () => undefined };
     }
 
@@ -71,7 +69,6 @@ export function initAlbumRequests(app: express.Express): { stop: () => void } {
     return startAlbumRequestPoller({
         store,
         lidarr,
-        webhookUrl: discordCfg.webhookUrl,
         pollMs: feature.pollMs,
     });
 }

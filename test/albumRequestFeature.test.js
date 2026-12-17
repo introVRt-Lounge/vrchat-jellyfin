@@ -11,21 +11,40 @@ const { mapLidarrLookupHits } = require("../dist/request/lidarrLookup");
 const { queueEtaLabel, albumHasAllTracks } = require("../dist/request/lidarrQueue");
 
 describe("album request feature gate", () => {
-    it("stays off without Lidarr and webhook", () => {
+    it("stays off without Lidarr", () => {
         const cfg = buildAlbumRequestFeatureConfig({});
         assert.equal(cfg.enabled, false);
         assert.equal(buildUiConfig({}).albumRequestsEnabled, false);
     });
 
-    it("turns on when Lidarr and webhook are present", () => {
+    it("turns on when Lidarr is present even without a Discord webhook", () => {
         const env = {
             LIDARR_URL: "http://lidarr:8686/lidarr",
             LIDARR_API_KEY: "x".repeat(32),
-            DISCORD_REQUEST_READY_WEBHOOK_URL:
-                "https://discord.com/api/webhooks/1/abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUV",
         };
         assert.equal(buildAlbumRequestFeatureConfig(env).enabled, true);
         assert.equal(buildUiConfig(env).albumRequestsEnabled, true);
+    });
+});
+
+describe("album request Discord silence", () => {
+    it("does not post Listen album requests to Discord", () => {
+        const routes = fs.readFileSync(
+            path.join(__dirname, "../src/request/albumRoutes.ts"),
+            "utf8",
+        );
+        const poller = fs.readFileSync(
+            path.join(__dirname, "../src/request/albumPoller.ts"),
+            "utf8",
+        );
+        const panel = fs.readFileSync(
+            path.join(__dirname, "../client/components/AlbumRequestPanel.tsx"),
+            "utf8",
+        );
+        assert.doesNotMatch(routes, /postAlbumRequestQueued/);
+        assert.doesNotMatch(poller, /postAlbumRequestReady/);
+        assert.doesNotMatch(routes, /ping this channel|You'll get a ping/);
+        assert.doesNotMatch(panel, /You'll get a ping/);
     });
 });
 
