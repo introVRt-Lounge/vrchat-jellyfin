@@ -158,4 +158,20 @@ describe("Watch Together sessions", () => {
         assert.equal(WatchTogetherManager.publicView(after).status, "revoked");
         assert.ok(seen.some((e) => e.id === session.id && e.reason === "revoked"));
     });
+
+    it("fromEnv persists beside PROXY_STORE_PATH when WATCH_TOGETHER_STORE_PATH unset", () => {
+        const prevWatch = process.env.WATCH_TOGETHER_STORE_PATH;
+        const prevProxy = process.env.PROXY_STORE_PATH;
+        delete process.env.WATCH_TOGETHER_STORE_PATH;
+        process.env.PROXY_STORE_PATH = path.join(tmpRoot, "proxies.json");
+        try {
+            const store = WatchTogetherStore.fromEnv();
+            assert.equal(store.filePath, path.join(tmpRoot, "watch-together.json"));
+        } finally {
+            if (prevWatch === undefined) delete process.env.WATCH_TOGETHER_STORE_PATH;
+            else process.env.WATCH_TOGETHER_STORE_PATH = prevWatch;
+            if (prevProxy === undefined) delete process.env.PROXY_STORE_PATH;
+            else process.env.PROXY_STORE_PATH = prevProxy;
+        }
+    });
 });
