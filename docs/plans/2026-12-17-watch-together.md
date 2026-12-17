@@ -3,7 +3,7 @@
 > **For Claude:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.
 >
 > **Planning issue:** [#99](https://github.com/introVRt-Lounge/vrchat-jellyfin/issues/99) (this document closes planning).
-> **Implementation:** follow-up issue filed from the acceptance criteria below — do not implement runtime in the planning PR.
+> **Implementation:** [#101](https://github.com/introVRt-Lounge/vrchat-jellyfin/issues/101) — do not implement runtime in the planning PR.
 
 **Goal:** Let an Access-authenticated visitor create a web Watch Together session for one movie or episode, mint a join URL that entitles guests to watch that title without a Jellyfin login, and let one host resync playback for everyone — web only.
 
@@ -351,7 +351,8 @@ Two browsers: host + guest; play/pause/seek/resync; revoke; confirm 410.
 
 ## 13. References
 
-- Issue [#99](https://github.com/introVRt-Lounge/vrchat-jellyfin/issues/99)
+- Issue [#99](https://github.com/introVRt-Lounge/vrchat-jellyfin/issues/99) (planning)
+- Issue [#101](https://github.com/introVRt-Lounge/vrchat-jellyfin/issues/101) (implementation)
 - [docs/capability-urls.md](../capability-urls.md)
 - [OpenWatchParty architecture](https://openwatchparty.com/technical/architecture/) / [protocol](https://openwatchparty.com/technical/protocol/) / [FAQ](https://openwatchparty.com/product/faq/)
 - [Syncplay protocol](https://syncplay.pl/about/protocol/)
