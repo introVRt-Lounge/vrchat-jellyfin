@@ -64,11 +64,18 @@ function WatchTogetherPage() {
   const [connected, setConnected] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [joinCopied, setJoinCopied] = useState(false);
+  const [needsGesture, setNeedsGesture] = useState(false);
+  const [mediaAttached, setMediaAttached] = useState(false);
   const playerShellRef = useRef<HTMLDivElement | null>(null);
+  const lastPlayStateRef = useRef<WatchPlayState | null>(null);
 
   useEffect(() => {
     roleRef.current = role;
   }, [role]);
+
+  useEffect(() => {
+    if (session?.playState) lastPlayStateRef.current = session.playState;
+  }, [session?.playState]);
 
   const tearDownMedia = () => {
     if (hlsRef.current) {
@@ -138,21 +145,65 @@ function WatchTogetherPage() {
     };
   }, [sessionId]);
 
+  /** Paint a decoded frame while paused (otherwise guests stare at pure black). */
+  const paintPausedFrame = async (video: HTMLVideoElement) => {
+    try {
+      video.muted = true;
+      await video.play();
+      video.pause();
+      if (roleRef.current === 'guest') video.muted = false;
+    } catch {
+      /* autoplay policy — overlay handles gesture */
+    }
+  };
+
+  const applyGuestPlayStateWhenReady = (playState: WatchPlayState, hard: boolean) => {
+    lastPlayStateRef.current = playState;
+    const video = videoRef.current;
+    if (!video) return;
+    // Wait until we have media; hello_ok often arrives before HLS attaches.
+    if (video.readyState < 1 && !hlsRef.current) return;
+    applyGuestRoomState(playState, hard);
+    if (playState.paused) {
+      void paintPausedFrame(video);
+    } else {
+      void video.play().then(
+        () => setNeedsGesture(false),
+        () => setNeedsGesture(true),
+      );
+    }
+  };
+
   // Attach media
   useEffect(() => {
     const video = videoRef.current;
     const mediaUrl = session?.mediaUrl;
     if (!video || !mediaUrl) return;
 
+    setMediaAttached(false);
     if (hlsRef.current) {
       hlsRef.current.destroy();
       hlsRef.current = null;
     }
     video.removeAttribute('src');
 
+    let readyFired = false;
+    let readyFallbackTimer: number | undefined;
+    const onReady = () => {
+      if (readyFired) return;
+      readyFired = true;
+      if (readyFallbackTimer !== undefined) window.clearTimeout(readyFallbackTimer);
+      setMediaAttached(true);
+      const ps = lastPlayStateRef.current;
+      if (roleRef.current === 'guest' && ps) {
+        applyGuestPlayStateWhenReady(ps, true);
+      } else if (ps?.paused !== false) {
+        void paintPausedFrame(video);
+      }
+    };
+
     const isHls = /\.m3u8(\?|$)/i.test(mediaUrl) || session?.mediaKind === 'fanout';
     if (isHls && Hls.isSupported()) {
-      // Best practices: worker transmux, cap ladder to element size, sane buffers.
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: false,
@@ -164,20 +215,38 @@ function WatchTogetherPage() {
         backBufferLength: 30,
       });
       hlsRef.current = hls;
+      // FRAG_BUFFERED = first media in MSE; MANIFEST_PARSED alone is too early to paint.
+      hls.once(Hls.Events.FRAG_BUFFERED, onReady);
+      hls.once(Hls.Events.MANIFEST_PARSED, () => {
+        // Fallback if FRAG_BUFFERED is delayed (slow network) - still show waiting UI.
+        readyFallbackTimer = window.setTimeout(() => {
+          if (!readyFired) onReady();
+        }, 2500);
+      });
+      hls.on(Hls.Events.ERROR, (_ev, data) => {
+        if (data?.fatal) {
+          setError(`Playback error: ${data.type}/${data.details}`);
+        }
+      });
       hls.loadSource(mediaUrl);
       hls.attachMedia(video);
+      video.addEventListener('loadeddata', onReady, { once: true });
     } else if (isHls && video.canPlayType('application/vnd.apple.mpegurl')) {
       video.src = mediaUrl;
+      video.addEventListener('loadeddata', onReady, { once: true });
     } else {
       video.src = mediaUrl;
+      video.addEventListener('loadeddata', onReady, { once: true });
     }
 
     return () => {
+      if (readyFallbackTimer !== undefined) window.clearTimeout(readyFallbackTimer);
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
       }
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session?.mediaUrl, session?.mediaKind]);
 
   /**
@@ -273,10 +342,11 @@ function WatchTogetherPage() {
         roleRef.current = nextRole;
         if (msg.playState && typeof msg.playState === 'object') {
           const ps = msg.playState as WatchPlayState;
+          lastPlayStateRef.current = ps;
           lastRevRef.current = ps.rev;
           // Guests hard-snap once on join; host is the authority — do not seek self.
           if (nextRole === 'guest') {
-            applyGuestRoomState(ps, true);
+            applyGuestPlayStateWhenReady(ps, true);
           }
         }
         setSession((prev) =>
@@ -325,9 +395,16 @@ function WatchTogetherPage() {
         return;
       }
       if (msg.type === 'state' && msg.playState && typeof msg.playState === 'object') {
-        applyGuestRoomState(
-          msg.playState as WatchPlayState,
-          msg.reason === 'resync' || msg.reason === 'seek',
+        const ps = msg.playState as WatchPlayState;
+        lastPlayStateRef.current = ps;
+        if (roleRef.current === 'guest') {
+          applyGuestPlayStateWhenReady(
+            ps,
+            msg.reason === 'resync' || msg.reason === 'seek',
+          );
+        }
+        setSession((prev) =>
+          prev ? { ...prev, playState: ps } : prev,
         );
         return;
       }
@@ -429,6 +506,9 @@ function WatchTogetherPage() {
     mediaReady &&
     prepareModel.stage === 'playable' &&
     prepareModel.percent < 100;
+  const hostPaused = session?.playState?.paused !== false;
+  const showWaitingForHost =
+    role === 'guest' && mediaReady && mediaAttached && hostPaused && !needsGesture;
 
   const togglePlayPause = () => {
     const video = videoRef.current;
@@ -497,7 +577,7 @@ function WatchTogetherPage() {
         <video
           ref={videoRef}
           className={`h-full w-full bg-black ${showPrepare ? 'invisible' : ''}`}
-          controls={role === 'host' && mediaReady}
+          controls={mediaReady && !bakeFailed}
           playsInline
           onPlay={() => {
             setPlaying(true);
@@ -510,6 +590,35 @@ function WatchTogetherPage() {
           onSeeking={onLocalSeeking}
           onSeeked={onLocalSeeked}
         />
+        {showWaitingForHost && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/45 px-6 text-center">
+            <p className="max-w-md text-base font-medium text-white drop-shadow">
+              Waiting for the host to press Play…
+            </p>
+          </div>
+        )}
+        {needsGesture && role === 'guest' && mediaReady && (
+          <button
+            type="button"
+            className="absolute inset-0 z-20 flex items-center justify-center bg-black/60 px-6 text-center"
+            onClick={() => {
+              const video = videoRef.current;
+              const ps = lastPlayStateRef.current;
+              if (!video) return;
+              void video.play().then(
+                () => {
+                  setNeedsGesture(false);
+                  if (ps) applyGuestPlayStateWhenReady(ps, true);
+                },
+                () => undefined,
+              );
+            }}
+          >
+            <span className="rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold text-white">
+              Tap to sync playback
+            </span>
+          </button>
+        )}
       </div>
 
       <div className="flex flex-wrap gap-2">
@@ -580,7 +689,15 @@ function WatchTogetherPage() {
 
       {role === 'guest' && mediaReady && (
         <p className="text-gray-500 text-sm">
-          Playback follows the host. Local scrubbing is overridden on the next host update or Resync.
+          {hostPaused
+            ? 'Media is loaded. Playback starts when the host presses Play.'
+            : 'Playback follows the host. Local scrubbing is overridden on the next host update or Resync.'}
+        </p>
+      )}
+
+      {role === 'host' && mediaReady && hostPaused && (
+        <p className="mt-2 text-sm text-amber-200/90">
+          Guests are waiting - press Play to start the room.
         </p>
       )}
     </div>
