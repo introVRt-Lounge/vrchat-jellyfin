@@ -1,16 +1,21 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync } from "fs";
-import { dirname } from "path";
+import { dirname, join } from "path";
 import type { PersistedWatchSession } from "./types";
 
 /**
  * Atomic JSON persistence for Watch Together sessions.
- * Path: WATCH_TOGETHER_STORE_PATH or ./data/watch-together.json
+ * Path: WATCH_TOGETHER_STORE_PATH, else beside PROXY_STORE_PATH (prod volume `/data`),
+ * else `./data/watch-together.json`.
  */
 export default class WatchTogetherStore {
     constructor(public readonly filePath: string) {}
 
     static fromEnv(): WatchTogetherStore {
-        const filePath = process.env.WATCH_TOGETHER_STORE_PATH || "./data/watch-together.json";
+        if (process.env.WATCH_TOGETHER_STORE_PATH) {
+            return new WatchTogetherStore(process.env.WATCH_TOGETHER_STORE_PATH);
+        }
+        const proxyStore = process.env.PROXY_STORE_PATH || "./data/proxies.json";
+        const filePath = join(dirname(proxyStore), "watch-together.json");
         return new WatchTogetherStore(filePath);
     }
 
