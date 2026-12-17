@@ -33,7 +33,7 @@
 
 ### Why not OpenWatchParty wholesale
 
-[OpenWatchParty](https://openwatchparty.com/) is the closest Jellyfin-native SOTA (JSON WebSocket rooms, host play/pause/seek, scheduled `target_server_ts`, invite tickets). Its FAQ requires every participant to have an account on the same Jellyfin server. That contradicts the operator ask. This plan **imports** OWP control-plane patterns and Syncplay latency/ignore-on-the-fly ideas, and **reuses** this app's W3C capability-URL media model ([docs/capability-urls.md](../capability-urls.md)).
+[OpenWatchParty](https://openwatchparty.com/) is the closest Jellyfin-native SOTA (JSON WebSocket rooms, host play/pause/seek, scheduled `target_server_ts`, invite tickets). Its FAQ requires every participant to have an account on the same Jellyfin server. That contradicts the operator ask. This plan **imports** OWP control-plane patterns and Syncplay latency/ignore-on-the-fly ideas, and **reuses** this app's W3C capability-URL media model ([docs/capability-urls.md](capability-urls.md)).
 
 ---
 
@@ -181,7 +181,7 @@ Do **not** invent a second media token system.
 
 ### Seek / multi-viewer risk
 
-`GET /v/:id` for Jellyfin video pipes upstream headers; only baked audio explicitly sets `Accept-Ranges`. Browser seek may fail on progressive proxy streams. Group (3+) viewing already has OCI HLS fan-out for VRChat mint UX ([docs/handoffs/2026-10-15-fanout-decisions.md](../handoffs/2026-10-15-fanout-decisions.md)).
+`GET /v/:id` for Jellyfin video pipes upstream headers; only baked audio explicitly sets `Accept-Ranges`. Browser seek may fail on progressive proxy streams. Group (3+) viewing already has OCI HLS fan-out for VRChat mint UX ([docs/handoffs/2026-10-15-fanout-decisions.md](handoffs/2026-10-15-fanout-decisions.md)).
 
 **Implementation rule:**
 
@@ -200,7 +200,7 @@ One Jellyfin item (movie or single episode) fixed at create. Episode change = ne
 ### Persistence
 
 - File: `WATCH_TOGETHER_STORE_PATH` (default `./data/watch-together.json`)
-- Same atomic JSON pattern as [`src/jellyfin/proxy/proxyStore.ts`](../../src/jellyfin/proxy/proxyStore.ts)
+- Same atomic JSON pattern as [`src/jellyfin/proxy/proxyStore.ts`](../src/jellyfin/proxy/proxyStore.ts)
 - Survive container restart within TTL
 
 ### Session record (illustrative)
@@ -237,7 +237,7 @@ Exact route names may match repo conventions at implement time; behavior above i
 
 ## 7. Threat notes
 
-Aligned with [W3C Good Practices for Capability URLs](https://www.w3.org/TR/capability-urls/) and existing [docs/capability-urls.md](../capability-urls.md):
+Aligned with [W3C Good Practices for Capability URLs](https://www.w3.org/TR/capability-urls/) and existing [docs/capability-urls.md](capability-urls.md):
 
 - HTTPS only; high-entropy ids (≥120 bits; match 192-bit `/v` ids).
 - `Referrer-Policy: no-referrer` on `/w/*`.
@@ -355,10 +355,10 @@ Two browsers: host + guest; play/pause/seek/resync; revoke; confirm 410.
 
 - Issue [#99](https://github.com/introVRt-Lounge/vrchat-jellyfin/issues/99) (planning)
 - Issue [#101](https://github.com/introVRt-Lounge/vrchat-jellyfin/issues/101) (implementation)
-- [docs/capability-urls.md](../capability-urls.md)
+- [docs/capability-urls.md](capability-urls.md)
 - [OpenWatchParty architecture](https://openwatchparty.com/technical/architecture/) / [protocol](https://openwatchparty.com/technical/protocol/) / [FAQ](https://openwatchparty.com/product/faq/)
 - [Syncplay protocol](https://syncplay.pl/about/protocol/)
 - [W3C Good Practices for Capability URLs](https://www.w3.org/TR/capability-urls/)
 - [Web-SyncPlay](https://github.com/Web-SyncPlay/Web-SyncPlay) (room control + presence patterns)
 - Local mint: `POST /i/:id`, `GET /v/:id` in `src/webserver/index.ts`
-- Fan-out decisions: [docs/handoffs/2026-10-15-fanout-decisions.md](../handoffs/2026-10-15-fanout-decisions.md)
+- Fan-out decisions: [docs/handoffs/2026-10-15-fanout-decisions.md](handoffs/2026-10-15-fanout-decisions.md)
