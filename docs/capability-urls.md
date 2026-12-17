@@ -4,7 +4,18 @@ Public `/v/:id` links are **capability URLs** (W3C TAG finding): possession of t
 
 Album Listen mints use the same `/v/:id` path. Those records point at a baked still-art MP4 on the data volume (`audio-bakes/`). After the URL TTL the file is deleted with the capability. Remint from the album page.
 
-**Watch Together** (planned) reuses the same `/v/:id` media capabilities inside a web sync session with a separate join URL. See [docs/watch-together.md](watch-together.md).
+**Watch Together** adds Access-bypass join/host pages (`/w/*`) and a WebSocket control plane (`/ws/watch/*`). Guest media prefers **OCI HLS fan-out** (seekable); progressive `/v/:id` is not seekable for HTML5 scrub (see falsification spike). Spec: [docs/watch-together.md](watch-together.md).
+
+### Cloudflare Access Bypass checklist (Watch Together)
+
+| Path | Policy | Notes |
+|------|--------|-------|
+| `/v/*` | Bypass + Everyone | Existing VRChat mint |
+| `/w/*` | **New** Bypass + Everyone | Join + host player shells + `GET /w/:id/session` bootstrap JSON |
+| `/ws/watch/*` | **New** Bypass + Everyone | WebSocket Upgrade (hostname Access app, not Worker destination) |
+| `POST /api/watch-together` | Allow (Access) | Create / revoke stay Access-gated |
+
+Coordinate Bypass apps like the original `/v/*` accepted-risk path. Spike proved Upgrade headers already reach Express on `/v/*` Bypass.
 
 ## Auth lifecycle
 

@@ -8,6 +8,7 @@ import ItemPage from './pages/ItemPage';
 import ListenLibrariesPage from './pages/ListenLibrariesPage';
 import ListenLibraryPage from './pages/ListenLibraryPage';
 import AlbumPage from './pages/AlbumPage';
+import WatchTogetherPage from './pages/WatchTogetherPage';
 import { applyUiTheme, fetchUiConfig } from './uiConfig';
 
 function App() {
@@ -48,6 +49,8 @@ function App() {
         <Route path="/listen" element={<ListenLibrariesPage />} />
         <Route path="/listen/:libraryId" element={<ListenLibraryPage />} />
         <Route path="/album/:albumId" element={<AlbumPage />} />
+        <Route path="/w/:sessionId" element={<WatchTogetherPage />} />
+        <Route path="/w/:sessionId/host" element={<WatchTogetherPage />} />
       </Routes>
     </div>
   );

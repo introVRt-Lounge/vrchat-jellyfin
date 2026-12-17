@@ -17,7 +17,7 @@ import {
 } from "../jellyfin/proxy/streamTtl";
 import path from "path";
 import { buildOciHlsPublishConfig } from "../oci/config";
-import { publishItemHlsFanout } from "../oci/publish";
+import { publishItemHlsFanout, type FanoutPublishResult } from "../oci/publish";
 import { publishItemHlsFanoutProgressive } from "../oci/progressivePublish";
 import {
     configureFanoutJobs,
@@ -42,6 +42,10 @@ import { bakedAudioFilePath, isBakedAudioProxy, isSafeBakedPath } from "../audio
 import { parseAlbumListQuery } from "../jellyfin/albumListQuery";
 import { findReusableBake } from "../audio/bakeReuse";
 import { existsSync } from "fs";
+import WatchTogetherManager from "../watchTogether/sessionManager";
+import WatchTogetherStore from "../watchTogether/sessionStore";
+import { registerWatchTogetherRoutes, bindFanoutPlaylistToSessions } from "../watchTogether/httpRoutes";
+import { attachWatchTogetherWs } from "../watchTogether/wsServer";
 // SPA deep-link routes below mirror client/App.tsx.
 
 const app = express();
@@ -560,8 +564,39 @@ app.get("/item/:itemId", sendSpaShell);
 app.get("/listen", sendSpaShell);
 app.get("/listen/:libraryId", sendSpaShell);
 app.get("/album/:albumId", sendSpaShell);
+app.get("/w/:sessionId", (req, res) => {
+    res.setHeader("Referrer-Policy", "no-referrer");
+    sendSpaShell(req, res);
+});
+app.get("/w/:sessionId/host", (req, res) => {
+    res.setHeader("Referrer-Policy", "no-referrer");
+    sendSpaShell(req, res);
+});
+
+registerWatchTogetherRoutes(app, {
+    requireJellyfin,
+    getItemTitle: async (itemId) => {
+        const details = await client.getItemDetails(itemId);
+        if (details && typeof details.name === "string" && details.name.trim()) {
+            return details.name.trim();
+        }
+        return itemId;
+    },
+    startFanout: (opts) => {
+        const ociCfg = buildOciHlsPublishConfig();
+        if (!ociCfg.enabled) return null;
+        const job = createFanoutJob(opts);
+        startFanoutJob(job.jobId);
+        return { jobId: job.jobId };
+    },
+    getFanoutPlaylistUrl: (jobId) => {
+        const job = getFanoutJob(jobId);
+        return job?.result?.playlistUrl || null;
+    },
+});
 
 ProxyManager.init();
+WatchTogetherManager.init(WatchTogetherStore.fromEnv());
 
 const fanoutStorePath = path.join(
     path.dirname(process.env.PROXY_STORE_PATH || "./data/proxies.json"),
@@ -575,21 +610,35 @@ configureFanoutJobs({
         console.log(
             `OCI HLS fan-out bake start job=${job.jobId} item=${job.itemId} mediaSourceId=${job.mediaSourceId || "default"} maxSeconds=${ociCfg.maxSeconds} bakeMode=${ociCfg.bakeMode} encoder=${ociCfg.videoEncoder} headStart=${ociCfg.headStartSegments}`,
         );
+        const onPlayable = async (partial: FanoutPublishResult) => {
+            await hooks.markPlayable(partial);
+            if (partial?.playlistUrl) {
+                bindFanoutPlaylistToSessions(job.jobId, partial.playlistUrl, partial.prefix);
+            }
+        };
         if (ociCfg.bakeMode === "dffmpeg") {
-            return publishItemHlsFanoutProgressive({
+            const result = await publishItemHlsFanoutProgressive({
                 inputUrl,
                 itemId: job.itemId,
                 cfg: ociCfg,
                 jobId: job.jobId,
-                onPlayable: (partial) => hooks.markPlayable(partial),
+                onPlayable,
             });
+            if (result?.playlistUrl) {
+                bindFanoutPlaylistToSessions(job.jobId, result.playlistUrl, result.prefix);
+            }
+            return result;
         }
-        return publishItemHlsFanout({
+        const result = await publishItemHlsFanout({
             inputUrl,
             itemId: job.itemId,
             cfg: ociCfg,
             jobId: job.jobId,
         });
+        if (result?.playlistUrl) {
+            bindFanoutPlaylistToSessions(job.jobId, result.playlistUrl, result.prefix);
+        }
+        return result;
     },
 });
 void loadFanoutJobs();
@@ -607,6 +656,7 @@ void loadAudioJobs();
 console.log("Starting VRChat Jellyfin server...");
 
 const server = http.createServer(app);
+attachWatchTogetherWs(server);
 const port = parseInt(process.env.WEBSERVER_PORT || "4000");
 
 server.listen(port, () => {

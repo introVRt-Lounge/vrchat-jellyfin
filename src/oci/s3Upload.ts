@@ -1,4 +1,9 @@
-import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import {
+    DeleteObjectsCommand,
+    ListObjectsV2Command,
+    PutObjectCommand,
+    S3Client,
+} from "@aws-sdk/client-s3";
 import { readFile } from "fs/promises";
 import type { OciHlsPublishConfig } from "./config";
 
@@ -61,4 +66,39 @@ export async function putObjectBuffer(
                 : "public, max-age=86400",
         }),
     );
+}
+
+/** Best-effort delete of every object under a key prefix (Watch Together revoke). */
+export async function deletePrefix(
+    client: S3Client,
+    cfg: OciHlsPublishConfig,
+    prefix: string,
+): Promise<number> {
+    const clean = prefix.replace(/^\/+/, "").replace(/\/+$/, "");
+    if (!clean) return 0;
+    let deleted = 0;
+    let token: string | undefined;
+    do {
+        const listed = await client.send(
+            new ListObjectsV2Command({
+                Bucket: cfg.bucket,
+                Prefix: `${clean}/`,
+                ContinuationToken: token,
+            }),
+        );
+        const keys = (listed.Contents || [])
+            .map((o) => o.Key)
+            .filter((k): k is string => Boolean(k));
+        if (keys.length) {
+            await client.send(
+                new DeleteObjectsCommand({
+                    Bucket: cfg.bucket,
+                    Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true },
+                }),
+            );
+            deleted += keys.length;
+        }
+        token = listed.IsTruncated ? listed.NextContinuationToken : undefined;
+    } while (token);
+    return deleted;
 }
