@@ -5,6 +5,7 @@ import { MagnifyingGlassIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import { formatRuntime } from '../formatRuntime';
 import { fetchUiConfig } from '../uiConfig';
 import AlbumRequestPanel from '../components/AlbumRequestPanel';
+import AlbumReadyToastWatcher from '../components/AlbumReadyToastWatcher';
 import AlbumWantShelf from '../components/AlbumWantShelf';
 import YoutubeListenPanel from '../components/YoutubeListenPanel';
 
@@ -245,7 +246,12 @@ function ListenLibraryPage() {
         <YoutubeListenPanel seedQuery={searchQuery} />
       )}
 
-      {albumRequestsEnabled && <AlbumWantShelf />}
+      {albumRequestsEnabled && (
+        <>
+          <AlbumReadyToastWatcher />
+          <AlbumWantShelf />
+        </>
+      )}
     </div>
   );
 }

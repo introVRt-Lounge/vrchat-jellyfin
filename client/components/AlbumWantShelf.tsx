@@ -44,7 +44,14 @@ function AlbumWantShelf() {
             <span className="text-gray-200">{row.title}</span>
             {row.artist ? ` · ${row.artist}` : ''}
             {row.year ? ` · ${row.year}` : ''}
-            <span className="text-gray-500"> · {row.eta || row.status}</span>
+            <span
+              className={
+                row.status === 'available' ? 'text-emerald-400' : 'text-gray-500'
+              }
+            >
+              {' '}
+              · {row.status === 'available' ? 'ready' : row.eta || row.status}
+            </span>
           </li>
         ))}
       </ul>

@@ -7,15 +7,15 @@ On a Listen library, after a search finishes, a quiet **Request** control appear
 1. Search the music library first.
 2. If the album is missing, keep the query and hit **Request**.
 3. Pick the matching album (title / artist / year / cover).
-4. The server queues the grab and shows a coming-soon row with an ETA.
-5. Opaque ack in UI. Listen album requests stay quiet in Discord.
-6. When every track is on disk, the coming-soon row clears after the next poll.
+4. Confirm that a **toast on this page** is how you will be notified when the album is ready (no Discord ping for Listen).
+5. The server queues the grab and shows a coming-soon row with an ETA.
+6. When every track is on disk, the Coming soon row shows **ready** and a HeroUI toast fires if you still have Listen open (or when you return). The client then acks `/api/album-requests/:id/ack-ready` so the row can clear.
 
 The panel only shows once a search query is active and the search is not in flight.
 
 ## Public surface
 
-The browser never talks to the acquisition backend. Lookup, queue ETA, ready state, and covers go through `/api/album-requests*`. Responses carry album title, artist, year, a same-origin cover path, and a human ETA. They do not carry acquisition hostnames, API keys, indexer names, download-client names, or filesystem paths.
+The browser never talks to the acquisition backend. Lookup, queue ETA, ready state, covers, and toast ack go through `/api/album-requests*`. Responses carry album title, artist, year, a same-origin cover path, and a human ETA. They do not carry acquisition hostnames, API keys, indexer names, download-client names, or filesystem paths.
 
 ## Env (required to enable)
 
@@ -35,7 +35,7 @@ Secrets stay in the estate env file. Do not commit them. Do not put the acquisit
 
 ## Identity
 
-Requester Discord snowflake comes from the Cloudflare Access JWT claim `custom.id`, the `CF_Authorization` cookie, or `/cdn-cgi/access/get-identity` when Access trims custom JWT claims. Without a snowflake, lookup/request return 401.
+Requester Discord snowflake comes from the Cloudflare Access JWT claim `custom.id`, the `CF_Authorization` cookie, or `/cdn-cgi/access/get-identity` when Access trims custom JWT claims. Without a snowflake, lookup/request/ack-ready return 401.
 
 ## Auth lifecycle
 
