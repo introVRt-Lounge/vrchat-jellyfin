@@ -613,7 +613,7 @@ configureFanoutJobs({
         const onPlayable = async (partial: FanoutPublishResult) => {
             await hooks.markPlayable(partial);
             if (partial?.playlistUrl) {
-                bindFanoutPlaylistToSessions(job.jobId, partial.playlistUrl);
+                bindFanoutPlaylistToSessions(job.jobId, partial.playlistUrl, partial.prefix);
             }
         };
         if (ociCfg.bakeMode === "dffmpeg") {
@@ -625,7 +625,7 @@ configureFanoutJobs({
                 onPlayable,
             });
             if (result?.playlistUrl) {
-                bindFanoutPlaylistToSessions(job.jobId, result.playlistUrl);
+                bindFanoutPlaylistToSessions(job.jobId, result.playlistUrl, result.prefix);
             }
             return result;
         }
@@ -636,7 +636,7 @@ configureFanoutJobs({
             jobId: job.jobId,
         });
         if (result?.playlistUrl) {
-            bindFanoutPlaylistToSessions(job.jobId, result.playlistUrl);
+            bindFanoutPlaylistToSessions(job.jobId, result.playlistUrl, result.prefix);
         }
         return result;
     },

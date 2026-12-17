@@ -135,10 +135,27 @@ describe("Watch Together sessions", () => {
             fanoutJobId: "job-1",
         });
         assert.equal(WatchTogetherManager.publicView(session).status, "preparing");
-        WatchTogetherManager.setMediaUrl(session.id, "https://example.test/ready.m3u8");
-        assert.equal(
-            WatchTogetherManager.publicView(WatchTogetherManager.getSession(session.id)).status,
-            "ready",
-        );
+        WatchTogetherManager.setMediaUrl(session.id, "https://example.test/ready.m3u8", "fanout", "pref/x");
+        const ready = WatchTogetherManager.getSession(session.id);
+        assert.equal(WatchTogetherManager.publicView(ready).status, "ready");
+        assert.equal(ready.ociPrefix, "pref/x");
+    });
+
+    it("revoke clears mediaUrl and notifies end listeners", () => {
+        const { session } = WatchTogetherManager.createSession({
+            itemId: "end",
+            title: "End",
+            ttlMs: 60_000,
+            mediaKind: "fanout",
+            mediaUrl: "https://example.test/e.m3u8",
+            ociPrefix: "pref/e",
+        });
+        const seen = [];
+        WatchTogetherManager.onSessionEnded((id, reason) => seen.push({ id, reason }));
+        WatchTogetherManager.revoke(session.id);
+        const after = WatchTogetherManager.getSession(session.id);
+        assert.equal(after.mediaUrl, null);
+        assert.equal(WatchTogetherManager.publicView(after).status, "revoked");
+        assert.ok(seen.some((e) => e.id === session.id && e.reason === "revoked"));
     });
 });

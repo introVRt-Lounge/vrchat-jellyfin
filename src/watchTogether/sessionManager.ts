@@ -37,15 +37,20 @@ export type CreateWatchSessionInput = {
     mediaKind: WatchMediaKind;
     mediaUrl?: string | null;
     streamId?: string | null;
+    ociPrefix?: string;
     fanoutJobId?: string;
     createdByDiscordId?: string;
     nowMs?: number;
 };
 
+type SessionEndListener = (sessionId: string, reason: "revoked" | "expired") => void;
+
 export default class WatchTogetherManager {
     public static sessions: Map<string, WatchSession> = new Map();
     private static store: WatchTogetherStore | null = null;
     private static participantCounts: Map<string, number> = new Map();
+    private static endListeners: SessionEndListener[] = [];
+    private static expiryTimer: NodeJS.Timeout | null = null;
 
     static init(store?: WatchTogetherStore) {
         WatchTogetherManager.store = store ?? WatchTogetherStore.fromEnv();
@@ -57,9 +62,39 @@ export default class WatchTogetherManager {
             WatchTogetherManager.sessions.set(entry.id, entry);
         }
         WatchTogetherManager.persist();
+        if (WatchTogetherManager.expiryTimer) {
+            clearInterval(WatchTogetherManager.expiryTimer);
+        }
+        WatchTogetherManager.expiryTimer = setInterval(() => {
+            WatchTogetherManager.sweepExpired();
+        }, 15_000);
+        WatchTogetherManager.expiryTimer.unref?.();
         console.log(
             `WatchTogetherManager loaded ${WatchTogetherManager.sessions.size} session(s)`,
         );
+    }
+
+    static onSessionEnded(listener: SessionEndListener) {
+        WatchTogetherManager.endListeners.push(listener);
+    }
+
+    private static emitEnded(sessionId: string, reason: "revoked" | "expired") {
+        for (const listener of WatchTogetherManager.endListeners) {
+            try {
+                listener(sessionId, reason);
+            } catch (err) {
+                console.error("Watch Together end listener failed:", err);
+            }
+        }
+    }
+
+    static sweepExpired(nowMs: number = Date.now()) {
+        for (const session of WatchTogetherManager.sessions.values()) {
+            if (session.revokedAt) continue;
+            if (WatchTogetherManager.isExpired(session, nowMs)) {
+                WatchTogetherManager.emitEnded(session.id, "expired");
+            }
+        }
     }
 
     static createSession(input: CreateWatchSessionInput): {
@@ -76,6 +111,7 @@ export default class WatchTogetherManager {
             streamId: input.streamId ?? null,
             mediaKind: input.mediaKind,
             mediaUrl: input.mediaUrl ?? null,
+            ociPrefix: input.ociPrefix,
             fanoutJobId: input.fanoutJobId,
             title: input.title,
             createdAt: new Date(nowMs).toISOString(),
@@ -121,16 +157,24 @@ export default class WatchTogetherManager {
         if (!session) return undefined;
         if (session.revokedAt) return session;
         session.revokedAt = new Date(nowMs).toISOString();
+        session.mediaUrl = null;
         WatchTogetherManager.sessions.set(id, session);
         WatchTogetherManager.persist();
+        WatchTogetherManager.emitEnded(id, "revoked");
         return session;
     }
 
-    static setMediaUrl(id: string, mediaUrl: string, mediaKind?: WatchMediaKind): WatchSession | undefined {
+    static setMediaUrl(
+        id: string,
+        mediaUrl: string,
+        mediaKind?: WatchMediaKind,
+        ociPrefix?: string,
+    ): WatchSession | undefined {
         const session = WatchTogetherManager.sessions.get(id);
         if (!session || session.revokedAt) return undefined;
         session.mediaUrl = mediaUrl;
         if (mediaKind) session.mediaKind = mediaKind;
+        if (ociPrefix) session.ociPrefix = ociPrefix;
         WatchTogetherManager.sessions.set(id, session);
         WatchTogetherManager.persist();
         return session;

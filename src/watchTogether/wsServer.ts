@@ -9,6 +9,7 @@ type ClientMeta = {
     sessionId: string;
     role: ClientRole;
     hostSecret?: string;
+    admitted: boolean;
 };
 
 function parseSessionId(url: string | undefined): string | null {
@@ -52,14 +53,21 @@ export function attachWatchTogetherWs(server: HttpServer): WebSocketServer {
         return set;
     }
 
+    function admittedCount(sessionId: string): number {
+        let n = 0;
+        for (const client of roomOf(sessionId)) {
+            if (meta.get(client)?.admitted) n++;
+        }
+        return n;
+    }
+
     function refreshParticipantCount(sessionId: string) {
-        const count = roomOf(sessionId).size;
+        const count = admittedCount(sessionId);
         WatchTogetherManager.setParticipantCount(sessionId, count);
         return count;
     }
 
-    function broadcastState(sessionId: string, playState: unknown, extra?: Record<string, unknown>) {
-        const payload = { type: "state", playState, ...extra };
+    function broadcast(sessionId: string, payload: unknown) {
         for (const client of roomOf(sessionId)) {
             send(client, payload);
         }
@@ -72,6 +80,25 @@ export function attachWatchTogetherWs(server: HttpServer): WebSocketServer {
         refreshParticipantCount(info.sessionId);
         meta.delete(ws);
     }
+
+    function endRoom(sessionId: string, reason: "revoked" | "expired") {
+        const code = reason === "revoked" ? "REVOKED" : "EXPIRED";
+        for (const client of [...roomOf(sessionId)]) {
+            send(client, { type: "error", code });
+            try {
+                client.close(4000, code);
+            } catch {
+                /* ignore */
+            }
+            dropClient(client);
+        }
+        rooms.delete(sessionId);
+        WatchTogetherManager.setParticipantCount(sessionId, 0);
+    }
+
+    WatchTogetherManager.onSessionEnded((sessionId, reason) => {
+        endRoom(sessionId, reason);
+    });
 
     server.on("upgrade", (req, socket, head) => {
         if (!req.url?.startsWith("/ws/watch/")) {
@@ -95,7 +122,7 @@ export function attachWatchTogetherWs(server: HttpServer): WebSocketServer {
             socket.destroy();
             return;
         }
-        if (roomOf(sessionId).size >= WATCH_TOGETHER_ROOM_CAP) {
+        if (admittedCount(sessionId) >= WATCH_TOGETHER_ROOM_CAP) {
             socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
             socket.destroy();
             return;
@@ -108,7 +135,18 @@ export function attachWatchTogetherWs(server: HttpServer): WebSocketServer {
 
     wss.on("connection", (ws: WebSocket, _req: IncomingMessage, sessionId: string) => {
         roomOf(sessionId).add(ws);
-        refreshParticipantCount(sessionId);
+        meta.set(ws, { sessionId, role: "guest", admitted: false });
+
+        // Drop connections that never hello (anti room-fill).
+        const helloTimer = setTimeout(() => {
+            const info = meta.get(ws);
+            if (info && !info.admitted) {
+                send(ws, { type: "error", code: "SAY_HELLO" });
+                ws.close();
+                dropClient(ws);
+            }
+        }, 10_000);
+        helloTimer.unref?.();
 
         ws.on("message", (data) => {
             let msg: Record<string, unknown>;
@@ -135,16 +173,22 @@ export function attachWatchTogetherWs(server: HttpServer): WebSocketServer {
                     ws.close();
                     return;
                 }
+                if (admittedCount(sessionId) >= WATCH_TOGETHER_ROOM_CAP) {
+                    send(ws, { type: "error", code: "ROOM_FULL" });
+                    ws.close();
+                    return;
+                }
                 if (role === "host") {
                     if (!WatchTogetherManager.verifyHostSecret(session, hostSecret)) {
                         send(ws, { type: "error", code: "NOT_HOST" });
                         ws.close();
                         return;
                     }
-                    meta.set(ws, { sessionId, role: "host", hostSecret });
+                    meta.set(ws, { sessionId, role: "host", hostSecret, admitted: true });
                 } else {
-                    meta.set(ws, { sessionId, role: "guest" });
+                    meta.set(ws, { sessionId, role: "guest", admitted: true });
                 }
+                clearTimeout(helloTimer);
                 const view = WatchTogetherManager.publicView(session);
                 send(ws, {
                     type: "hello_ok",
@@ -161,7 +205,7 @@ export function attachWatchTogetherWs(server: HttpServer): WebSocketServer {
             }
 
             const info = meta.get(ws);
-            if (!info) {
+            if (!info?.admitted) {
                 send(ws, { type: "error", code: "SAY_HELLO" });
                 return;
             }
@@ -183,9 +227,14 @@ export function attachWatchTogetherWs(server: HttpServer): WebSocketServer {
                 );
                 if (!result.ok) {
                     send(ws, { type: "error", code: result.error });
+                    if (result.error === "REVOKED" || result.error === "EXPIRED") {
+                        endRoom(sessionId, result.error === "REVOKED" ? "revoked" : "expired");
+                    }
                     return;
                 }
-                broadcastState(sessionId, result.playState, {
+                broadcast(sessionId, {
+                    type: "state",
+                    playState: result.playState,
                     reason: msg.type,
                     targetServerMs: Date.now(),
                 });
@@ -195,8 +244,14 @@ export function attachWatchTogetherWs(server: HttpServer): WebSocketServer {
             send(ws, { type: "error", code: "UNKNOWN_TYPE" });
         });
 
-        ws.on("close", () => dropClient(ws));
-        ws.on("error", () => dropClient(ws));
+        ws.on("close", () => {
+            clearTimeout(helloTimer);
+            dropClient(ws);
+        });
+        ws.on("error", () => {
+            clearTimeout(helloTimer);
+            dropClient(ws);
+        });
     });
 
     return wss;

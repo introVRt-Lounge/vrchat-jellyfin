@@ -160,7 +160,8 @@ export function registerWatchTogetherRoutes(app: Express, deps: WatchTogetherRou
     // Public bootstrap under /w/* so Cloudflare Access Bypass covers page + JSON.
     app.get("/w/:sessionId/session", sendPublicSession);
 
-    app.post("/api/watch-together/:id/revoke", deps.requireJellyfin, (req, res) => {
+    // Host secret is enough; do not require Jellyfin (revoke must work during auth blips).
+    app.post("/api/watch-together/:id/revoke", async (req, res) => {
         const session = WatchTogetherManager.getSession(req.params.id);
         if (!session) {
             res.status(404).json(WatchTogetherManager.gonePayload());
@@ -170,14 +171,15 @@ export function registerWatchTogetherRoutes(app: Express, deps: WatchTogetherRou
             typeof req.body?.hostSecret === "string" ? req.body.hostSecret : undefined;
         const cookieSecret = readCookie(req, hostCookieName(session.id));
         const hostSecret = bodySecret || cookieSecret;
-        const accessOk = Boolean(accessTokenFromRequest(req));
-        if (!WatchTogetherManager.verifyHostSecret(session, hostSecret) && !accessOk) {
-            res.status(403).json({ error: "Host secret or Access session required" });
-            return;
-        }
-        // Access alone may revoke only if Discord id matches creator when present
-        if (!WatchTogetherManager.verifyHostSecret(session, hostSecret) && accessOk) {
+        const isHost = WatchTogetherManager.verifyHostSecret(session, hostSecret);
+
+        if (!isHost) {
+            // Access creator may revoke only when both sides have a Discord id and they match.
             const jwt = accessTokenFromRequest(req);
+            if (!jwt) {
+                res.status(403).json({ error: "Host secret required" });
+                return;
+            }
             const payload = decodeAccessJwtPayload(jwt || "");
             const discordId =
                 typeof payload?.discord_id === "string"
@@ -186,28 +188,49 @@ export function registerWatchTogetherRoutes(app: Express, deps: WatchTogetherRou
                       ? (payload as { sub: string }).sub
                       : undefined;
             if (
-                session.createdByDiscordId &&
-                discordId &&
+                !session.createdByDiscordId ||
+                !discordId ||
                 session.createdByDiscordId !== discordId
             ) {
-                res.status(403).json({ error: "Not the session creator" });
+                res.status(403).json({ error: "Host secret or session creator required" });
                 return;
             }
         }
 
+        const ociPrefix = session.ociPrefix;
         WatchTogetherManager.revoke(session.id);
         if (session.streamId) {
             ProxyManager.deleteProxy(session.streamId);
+        }
+        if (ociPrefix) {
+            try {
+                const { buildOciHlsPublishConfig } = await import("../oci/config");
+                const { createOciS3Client, deletePrefix } = await import("../oci/s3Upload");
+                const cfg = buildOciHlsPublishConfig();
+                if (cfg.enabled) {
+                    const s3 = createOciS3Client(cfg);
+                    const n = await deletePrefix(s3, cfg, ociPrefix);
+                    console.log(
+                        `Watch Together revoked fan-out prefix=${ociPrefix} deleted=${n}`,
+                    );
+                }
+            } catch (err) {
+                console.error("Watch Together OCI delete on revoke failed:", err);
+            }
         }
         res.json({ ok: true });
     });
 }
 
 /** Bind fan-out playlist onto a preparing session (called from fan-out playable/ready hooks). */
-export function bindFanoutPlaylistToSessions(fanoutJobId: string, playlistUrl: string) {
+export function bindFanoutPlaylistToSessions(
+    fanoutJobId: string,
+    playlistUrl: string,
+    ociPrefix?: string,
+) {
     for (const session of WatchTogetherManager.sessions.values()) {
         if (session.fanoutJobId === fanoutJobId && !session.revokedAt) {
-            WatchTogetherManager.setMediaUrl(session.id, playlistUrl, "fanout");
+            WatchTogetherManager.setMediaUrl(session.id, playlistUrl, "fanout", ociPrefix);
         }
     }
 }

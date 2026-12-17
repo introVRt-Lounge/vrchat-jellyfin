@@ -46,6 +46,20 @@ function WatchTogetherPage() {
   const [role, setRole] = useState<'host' | 'guest'>(isHostRoute ? 'host' : 'guest');
   const [connected, setConnected] = useState(false);
 
+  const tearDownMedia = () => {
+    if (hlsRef.current) {
+      hlsRef.current.destroy();
+      hlsRef.current = null;
+    }
+    const video = videoRef.current;
+    if (video) {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    }
+    setSession((prev) => (prev ? { ...prev, mediaUrl: null, status: 'revoked' } : prev));
+  };
+
   // Capture host secret from query once, then scrub URL.
   useEffect(() => {
     if (!isHostRoute || !sessionId) return;
@@ -80,6 +94,7 @@ function WatchTogetherPage() {
       try {
         const res = await fetch(`/w/${encodeURIComponent(sessionId)}/session`);
         if (res.status === 404 || res.status === 410) {
+          tearDownMedia();
           throw new Error('Session not found or expired.');
         }
         if (!res.ok) throw new Error(`Failed to load session (${res.status})`);
@@ -237,7 +252,12 @@ function WatchTogetherPage() {
         return;
       }
       if (msg.type === 'error') {
-        setError(String(msg.code || 'error'));
+        const code = String(msg.code || 'error');
+        setError(code);
+        if (code === 'REVOKED' || code === 'EXPIRED' || code === 'NOT_FOUND') {
+          tearDownMedia();
+          ws.close();
+        }
       }
     };
 
