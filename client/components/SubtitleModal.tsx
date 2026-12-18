@@ -352,6 +352,7 @@ function SubtitleModal({
           title: itemName,
           ttlHours,
           mediaSourceId,
+          subtitleStreamIndex: selectedSubtitleIndex,
         }),
       });
       const data = await response.json().catch(() => ({}));
@@ -582,7 +583,7 @@ function SubtitleModal({
                     size="sm"
                     description={
                       shareMode === 'watchTogether'
-                        ? `Defaults to none. Change only if you want burns in the ${playLabel} bake.`
+                        ? `Defaults to none. Change to burn a track into the ${playLabel} bake.`
                         : 'Defaults to none. Change only if you want burns for the headset.'
                     }
                   >
