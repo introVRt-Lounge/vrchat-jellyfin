@@ -1,5 +1,6 @@
 import { client } from "../jellyfin";
 import {
+    MAX_RECORDINGS_PER_ARTIST,
     MIX_MAX,
     assembleListenMix,
     fetchSimilarArtists,
@@ -8,7 +9,7 @@ import {
     type MixTrack,
 } from "./listenMix";
 
-const ARTIST_TRACKS = 8;
+const ARTIST_TRACKS = MAX_RECORDINGS_PER_ARTIST;
 const ARTIST_LOOKUPS = 40;
 
 export type ListenMixWindow = {

@@ -28,13 +28,15 @@ export type SimilarArtist = {
 
 export const MIX_BATCH = 20;
 export const MIX_MAX = 100;
+/** Same default as ListenBrainz lb-radio `max_recordings_per_artist`. */
+export const MAX_RECORDINGS_PER_ARTIST = 5;
 
 export function mixBakeKey(albumId: string, seed: string, count: number): string {
-    return `mix3:${albumId}:${seed}:${count}`;
+    return `mix4:${albumId}:${seed}:${count}`;
 }
 
 export function parseMixBakeKey(bakeKey: string): { albumId: string; seed: string; count: number } | null {
-    const match = /^mix3:([^:]+):([^:]+):(\d+)$/.exec(bakeKey);
+    const match = /^mix4:([^:]+):([^:]+):(\d+)$/.exec(bakeKey);
     if (!match) return null;
     const count = Number(match[3]);
     if (!Number.isFinite(count) || count < 1) return null;
@@ -120,20 +122,34 @@ export function assembleListenMix(opts: {
     similarArtists: SimilarArtist[];
     localTracksByArtist: Record<string, MixTrack[]>;
     limit: number;
+    maxPerArtist?: number;
 }): MixTrack[] {
     const limit = opts.limit > 0 ? opts.limit : 20;
+    const maxPerArtist =
+        opts.maxPerArtist && opts.maxPerArtist > 0
+            ? opts.maxPerArtist
+            : MAX_RECORDINGS_PER_ARTIST;
     const seen = new Set<string>();
     const mix: MixTrack[] = [];
-    const push = (track: MixTrack) => {
-        if (!track?.itemId || seen.has(track.itemId) || mix.length >= limit) return;
+    const push = (track: MixTrack): boolean => {
+        if (!track?.itemId || seen.has(track.itemId) || mix.length >= limit) return false;
         seen.add(track.itemId);
         mix.push(track);
+        return true;
     };
-    for (const track of opts.seedTracks) push(track);
+    let seedTaken = 0;
+    for (const track of opts.seedTracks) {
+        if (seedTaken >= maxPerArtist || mix.length >= limit) break;
+        if (push(track)) seedTaken += 1;
+    }
     for (const artist of opts.similarArtists) {
-        const local = opts.localTracksByArtist[artist.mbid] || [];
-        for (const track of local) push(track);
         if (mix.length >= limit) break;
+        const local = opts.localTracksByArtist[artist.mbid] || [];
+        let taken = 0;
+        for (const track of local) {
+            if (taken >= maxPerArtist || mix.length >= limit) break;
+            if (push(track)) taken += 1;
+        }
     }
     return mix;
 }
