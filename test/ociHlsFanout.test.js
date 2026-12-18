@@ -39,6 +39,9 @@ describe("progressive fan-out ffmpeg args", () => {
         assert.ok(args.includes("event"));
         assert.ok(!args.includes("vod"));
         assert.ok(args.includes("-hls_list_size"));
+        assert.ok(args.includes("-map"));
+        assert.ok(args.includes("0:v:0"));
+        assert.ok(args.includes("-sn"));
     });
 });
 
