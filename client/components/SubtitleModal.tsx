@@ -13,6 +13,7 @@ import {
 } from '@heroui/react';
 import { isFanoutCinemaReady } from '../fanoutCinema';
 import { useSiteConfig } from '../SiteConfigContext';
+import { resetShareMode, type ShareMode } from '../../src/webserver/shareMode';
 import { fetchUiConfig, type StreamDurationOption } from '../uiConfig';
 
 interface Subtitle {
@@ -35,9 +36,6 @@ interface SubtitleModalProps {
   itemName: string;
   subtitles: Subtitle[];
 }
-
-/** Share destination — pick first; the rest of the form follows. */
-type ShareMode = 'vrchat' | 'watchTogether';
 
 /** VRChat only: 1–2 → proxy; 3+ → OCI HLS fan-out. */
 type AudienceSize = 'friends' | 'group';
@@ -87,8 +85,8 @@ function SubtitleModal({
   const site = useSiteConfig();
   const vrchatMint = site.features.vrchatMint;
   const playLabel = site.playTogetherLabel;
-  const [shareMode, setShareMode] = useState<ShareMode | null>(
-    vrchatMint ? null : 'watchTogether',
+  const [shareMode, setShareMode] = useState<ShareMode | null>(() =>
+    resetShareMode(vrchatMint),
   );
   const [selectedSubtitleIndex, setSelectedSubtitleIndex] = useState<number | null>(null);
   const [subtitleChosen, setSubtitleChosen] = useState(false);
@@ -127,7 +125,9 @@ function SubtitleModal({
 
   useEffect(() => {
     if (!isOpen) return;
-    setShareMode(null);
+    // FriendPlay has no destination radio — keep watchTogether selected or the
+    // form (subtitles / TTL / Start) never mounts. Lounge still starts at null.
+    setShareMode(resetShareMode(vrchatMint));
     setSelectedSubtitleIndex(null);
     setSubtitleChosen(false);
     setGeneratedUrl('');
@@ -196,7 +196,7 @@ function SubtitleModal({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, itemId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isOpen, itemId, vrchatMint]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!selectedSource) return;
@@ -781,7 +781,7 @@ function SubtitleModal({
         </ModalBody>
 
         <ModalFooter>
-          {shareMode && (
+          {vrchatMint && shareMode && (
             <Button
               variant="light"
               onPress={() => {
