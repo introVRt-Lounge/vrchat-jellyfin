@@ -5,6 +5,7 @@ import { getUserViewsApi } from "@jellyfin/sdk/lib/utils/api/user-views-api";
 import { getItemsApi } from "@jellyfin/sdk/lib/utils/api/items-api";
 import { getInstantMixApi } from "@jellyfin/sdk/lib/utils/api/instant-mix-api";
 import { getSearchApi } from "@jellyfin/sdk/lib/utils/api/search-api";
+import { getMusicGenresApi } from "@jellyfin/sdk/lib/utils/api/music-genres-api";
 import { ItemFields } from "@jellyfin/sdk/lib/generated-client/models/item-fields";
 import { BaseItemKind } from "@jellyfin/sdk/lib/generated-client/models/base-item-kind";
 import { ItemSortBy } from "@jellyfin/sdk/lib/models/api/item-sort-by";
@@ -33,7 +34,7 @@ import {
 } from "./albumCatalog";
 import { ITEM_PAGE_SIZE, nextItemPageStart } from "./itemPages";
 import { RECENT_ALBUM_LIMIT, SEARCH_ALBUM_LIMIT } from "./albumListQuery";
-import { artistNameMatches } from "../audio/listenMix";
+import { artistNameMatches, type MixTrack } from "../audio/listenMix";
 import {
     albumSearchQueries,
     albumSearchTokens,
@@ -626,6 +627,130 @@ export default class JellyfinClient {
             });
         }
         return rows;
+    }
+
+    public async listMusicGenres(libraryId: string): Promise<string[]> {
+        const response = await getMusicGenresApi(this._api).getMusicGenres({
+            userId: this.userId!,
+            parentId: libraryId,
+            sortBy: ["SortName"],
+            sortOrder: [SortOrder.Ascending],
+            enableTotalRecordCount: false,
+        });
+        const names = (response.data.Items || [])
+            .map((item) => (typeof item.Name === "string" ? item.Name.trim() : ""))
+            .filter(Boolean);
+        return [...new Set(names)].sort((a, b) => a.localeCompare(b));
+    }
+
+    /**
+     * Map MusicBrainz recording / track ids under a music library to local MixTracks.
+     * Cached briefly so genre radio can resolve ListenBrainz tag neighborhoods.
+     */
+    public async getTracksByRecordingMbids(
+        libraryId: string,
+        recordingMbids: string[],
+    ): Promise<MixTrack[]> {
+        const index = await this.getRecordingIndex(libraryId);
+        const preferred: MixTrack[] = [];
+        const seen = new Set<string>();
+        for (const mbid of recordingMbids) {
+            const hit = index.byRecording.get(mbid.trim().toLowerCase());
+            if (!hit || seen.has(hit.itemId)) continue;
+            seen.add(hit.itemId);
+            preferred.push(hit);
+        }
+        return preferred;
+    }
+
+    public async getLocalGenreTracks(libraryId: string, genre: string, limit = 200): Promise<MixTrack[]> {
+        const response = await getItemsApi(this._api).getItems({
+            userId: this.userId!,
+            parentId: libraryId,
+            recursive: true,
+            includeItemTypes: [BaseItemKind.Audio],
+            genres: [genre],
+            limit,
+            fields: [ItemFields.ProviderIds],
+            enableTotalRecordCount: false,
+        });
+        const rows: MixTrack[] = [];
+        for (const item of response.data.Items || []) {
+            const mapped = mapAlbumTrack(item);
+            if (!mapped) continue;
+            rows.push({
+                itemId: mapped.itemId,
+                name: mapped.name,
+                artist: item.AlbumArtist || item.Artists?.[0] || null,
+                artistMbid: item.ProviderIds?.MusicBrainzArtist || null,
+                runtimeTicks: mapped.runtimeTicks,
+            });
+        }
+        return rows;
+    }
+
+    private recordingIndexCache = new Map<
+        string,
+        { at: number; byRecording: Map<string, MixTrack>; tracks: MixTrack[] }
+    >();
+
+    private async getRecordingIndex(libraryId: string): Promise<{
+        byRecording: Map<string, MixTrack>;
+        tracks: MixTrack[];
+    }> {
+        const cached = this.recordingIndexCache.get(libraryId);
+        if (cached && Date.now() - cached.at < 10 * 60 * 1000) {
+            return { byRecording: cached.byRecording, tracks: cached.tracks };
+        }
+        const byRecording = new Map<string, MixTrack>();
+        const tracks: MixTrack[] = [];
+        let startIndex = 0;
+        while (true) {
+            const response = await getItemsApi(this._api).getItems({
+                userId: this.userId!,
+                parentId: libraryId,
+                recursive: true,
+                includeItemTypes: [BaseItemKind.Audio],
+                limit: ITEM_PAGE_SIZE,
+                startIndex,
+                fields: [ItemFields.ProviderIds],
+                enableTotalRecordCount: true,
+            });
+            const items = response.data.Items || [];
+            for (const item of items) {
+                const mapped = mapAlbumTrack(item);
+                if (!mapped) continue;
+                const track: MixTrack = {
+                    itemId: mapped.itemId,
+                    name: mapped.name,
+                    artist: item.AlbumArtist || item.Artists?.[0] || null,
+                    artistMbid: item.ProviderIds?.MusicBrainzArtist || null,
+                    runtimeTicks: mapped.runtimeTicks,
+                };
+                tracks.push(track);
+                for (const key of [
+                    item.ProviderIds?.MusicBrainzRecording,
+                    item.ProviderIds?.MusicBrainzTrack,
+                ]) {
+                    const mbid = typeof key === "string" ? key.trim().toLowerCase() : "";
+                    if (mbid && !byRecording.has(mbid)) byRecording.set(mbid, track);
+                }
+            }
+            const next = nextItemPageStart(
+                startIndex,
+                items.length,
+                ITEM_PAGE_SIZE,
+                response.data.TotalRecordCount,
+            );
+            if (next == null) break;
+            startIndex = next;
+        }
+        this.recordingIndexCache.set(libraryId, {
+            at: Date.now(),
+            byRecording,
+            tracks,
+        });
+        return { byRecording, tracks };
     }
 
     /**

@@ -191,3 +191,62 @@ describe("ListenBrainz mix", () => {
         }
     });
 });
+
+describe("ListenBrainz genre tag radio", () => {
+    const {
+        parseTagRecordings,
+        assembleGenreMix,
+        genreMixBakeKey,
+        parseGenreMixBakeKey,
+        normalizeGenreName,
+        MAX_RECORDINGS_PER_ARTIST,
+    } = require("../dist/audio/listenMix");
+
+    it("parses tag radio rows by popularity", () => {
+        const rows = parseTagRecordings([
+            { recording_mbid: "b", percent: 20 },
+            { recording_mbid: "a", percent: 90 },
+            { recording_mbid: "", percent: 50 },
+        ]);
+        assert.deepEqual(
+            rows.map((row) => row.recordingMbid),
+            ["a", "b"],
+        );
+    });
+
+    it("prefers ListenBrainz hits then fills from local genre tracks with a per-artist cap", () => {
+        const preferred = Array.from({ length: 3 }, (_, index) => ({
+            itemId: `p${index}`,
+            name: `Preferred ${index}`,
+            artist: "Ambient Artist",
+            artistMbid: "ambient",
+        }));
+        const filler = Array.from({ length: 12 }, (_, index) => ({
+            itemId: `f${index}`,
+            name: `Filler ${index}`,
+            artist: index < 8 ? "Ambient Artist" : "Other",
+            artistMbid: index < 8 ? "ambient" : "other",
+        }));
+        const mix = assembleGenreMix({
+            preferred,
+            filler,
+            limit: 20,
+        });
+        const ambient = mix.filter((track) => track.artistMbid === "ambient").length;
+        assert.equal(ambient, MAX_RECORDINGS_PER_ARTIST);
+        assert.ok(mix.some((track) => track.itemId === "p0"));
+        assert.ok(mix.some((track) => track.artistMbid === "other"));
+    });
+
+    it("round-trips genre bake keys with library id", () => {
+        const key = genreMixBakeKey("lib1", "Ambient", "seed-a", 40);
+        assert.equal(key, "genre1:lib1%7CAmbient:seed-a:40");
+        assert.deepEqual(parseGenreMixBakeKey(key), {
+            genre: "lib1|Ambient",
+            seed: "seed-a",
+            count: 40,
+        });
+        assert.equal(normalizeGenreName("  Ambient  "), "Ambient");
+        assert.equal(normalizeGenreName(""), "");
+    });
+});
