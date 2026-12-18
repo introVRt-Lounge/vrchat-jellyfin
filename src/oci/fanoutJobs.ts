@@ -1,6 +1,7 @@
 import { randomBytes } from "crypto";
 import { mkdir, readFile, writeFile } from "fs/promises";
 import path from "path";
+import { sameSubtitleStreamIndex } from "./fanoutSubtitles";
 import type { FanoutPublishResult } from "./publish";
 
 export type FanoutJobStatus =
@@ -15,6 +16,8 @@ export interface FanoutJobRecord {
     jobId: string;
     itemId: string;
     mediaSourceId?: string;
+    /** Jellyfin subtitle stream index to burn in; omit/undefined = none. */
+    subtitleStreamIndex?: number;
     status: FanoutJobStatus;
     createdAt: string;
     updatedAt: string;
@@ -107,12 +110,13 @@ function sameMediaSource(
 }
 
 /**
- * Reuse a playable/ready fan-out for the same item (+ optional mediaSourceId)
+ * Reuse a playable/ready fan-out for the same item (+ mediaSource + subtitle)
  * instead of kicking another dffmpeg bake. Prefer ready, then newest playable.
  */
 export function findReusableFanoutJob(opts: {
     itemId: string;
     mediaSourceId?: string;
+    subtitleStreamIndex?: number;
 }): FanoutJobRecord | null {
     const itemId = (opts.itemId || "").trim();
     if (!itemId) return null;
@@ -122,6 +126,14 @@ export function findReusableFanoutJob(opts: {
     for (const job of jobs.values()) {
         if (job.itemId !== itemId) continue;
         if (!sameMediaSource(job.mediaSourceId, opts.mediaSourceId)) continue;
+        if (
+            !sameSubtitleStreamIndex(
+                job.subtitleStreamIndex,
+                opts.subtitleStreamIndex,
+            )
+        ) {
+            continue;
+        }
         if (!job.result?.playlistUrl) continue;
         if (rank(job.status) === 0) continue;
         if (!best) {
@@ -140,12 +152,14 @@ export function findReusableFanoutJob(opts: {
 export function createFanoutJob(opts: {
     itemId: string;
     mediaSourceId?: string;
+    subtitleStreamIndex?: number;
 }): FanoutJobRecord {
     const now = new Date().toISOString();
     const job: FanoutJobRecord = {
         jobId: newJobId(),
         itemId: opts.itemId,
         mediaSourceId: opts.mediaSourceId,
+        subtitleStreamIndex: opts.subtitleStreamIndex,
         status: "queued",
         createdAt: now,
         updatedAt: now,
@@ -217,6 +231,7 @@ export function fanoutJobPublicView(job: FanoutJobRecord) {
         jobId: job.jobId,
         itemId: job.itemId,
         mediaSourceId: job.mediaSourceId,
+        subtitleStreamIndex: job.subtitleStreamIndex,
         status: job.status,
         createdAt: job.createdAt,
         updatedAt: job.updatedAt,

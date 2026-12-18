@@ -30,6 +30,10 @@ import {
     startFanoutJob,
 } from "../oci/fanoutJobs";
 import {
+    fanoutBakeUsesJellyfinEncode,
+    parseSubtitleStreamIndex,
+} from "../oci/fanoutSubtitles";
+import {
     audioJobPublicView,
     configureAudioJobs,
     createAudioJob,
@@ -415,14 +419,19 @@ app.post("/i/:id/fanout", requireSiteFeature("vrchatMint"), requireJellyfin, asy
     }
 
     const itemId = req.params.id;
-    const { mediaSourceId: rawMediaSourceId } = req.body || {};
+    const { mediaSourceId: rawMediaSourceId, subtitleStreamIndex: subtitleRaw } =
+        req.body || {};
     const mediaSourceId =
         typeof rawMediaSourceId === "string" && rawMediaSourceId.trim()
             ? rawMediaSourceId.trim()
             : undefined;
-    // Subtitles: burn-in on static source needs a later pass; spike uses video+audio only.
+    const subtitleStreamIndex = parseSubtitleStreamIndex(subtitleRaw);
 
-    const reused = findReusableFanoutJob({ itemId, mediaSourceId });
+    const reused = findReusableFanoutJob({
+        itemId,
+        mediaSourceId,
+        subtitleStreamIndex,
+    });
     if (reused?.result?.playlistUrl) {
         console.log(
             `OCI HLS fan-out reuse job=${reused.jobId} item=${itemId} status=${reused.status}`,
@@ -431,9 +440,9 @@ app.post("/i/:id/fanout", requireSiteFeature("vrchatMint"), requireJellyfin, asy
         return;
     }
 
-    const job = createFanoutJob({ itemId, mediaSourceId });
+    const job = createFanoutJob({ itemId, mediaSourceId, subtitleStreamIndex });
     console.log(
-        `OCI HLS fan-out accepted job=${job.jobId} item=${itemId} mediaSourceId=${mediaSourceId || "default"} maxSeconds=${ociCfg.maxSeconds} bakeMode=${ociCfg.bakeMode}`,
+        `OCI HLS fan-out accepted job=${job.jobId} item=${itemId} mediaSourceId=${mediaSourceId || "default"} subtitle=${subtitleStreamIndex ?? "none"} maxSeconds=${ociCfg.maxSeconds} bakeMode=${ociCfg.bakeMode}`,
     );
     startFanoutJob(job.jobId);
     res.status(202).json(fanoutJobPublicView(job));
@@ -654,9 +663,16 @@ configureFanoutJobs({
     storePath: fanoutStorePath,
     runner: async (job, hooks) => {
         const ociCfg = buildOciHlsPublishConfig();
-        const inputUrl = client.buildStaticMediaUrl(job.itemId, job.mediaSourceId);
+        // Burn-in: Jellyfin Encode stream as bake input. No burn: static remux.
+        const inputUrl = fanoutBakeUsesJellyfinEncode(job.subtitleStreamIndex)
+            ? client.buildVideoStreamUrl(job.itemId, {
+                  mediaSourceId: job.mediaSourceId,
+                  subtitleStreamIndex: job.subtitleStreamIndex,
+                  subtitleMethod: SubtitleMethod.Encode,
+              })
+            : client.buildStaticMediaUrl(job.itemId, job.mediaSourceId);
         console.log(
-            `OCI HLS fan-out bake start job=${job.jobId} item=${job.itemId} mediaSourceId=${job.mediaSourceId || "default"} maxSeconds=${ociCfg.maxSeconds} bakeMode=${ociCfg.bakeMode} encoder=${ociCfg.videoEncoder} headStart=${ociCfg.headStartSegments}`,
+            `OCI HLS fan-out bake start job=${job.jobId} item=${job.itemId} mediaSourceId=${job.mediaSourceId || "default"} subtitle=${job.subtitleStreamIndex ?? "none"} burnIn=${fanoutBakeUsesJellyfinEncode(job.subtitleStreamIndex)} maxSeconds=${ociCfg.maxSeconds} bakeMode=${ociCfg.bakeMode} encoder=${ociCfg.videoEncoder} headStart=${ociCfg.headStartSegments}`,
         );
         const onPlayable = async (partial: FanoutPublishResult) => {
             await hooks.markPlayable(partial);

@@ -4,6 +4,8 @@ import WatchTogetherManager from "./sessionManager";
 import { allowsExtendedTtl, resolveTtlMs } from "../jellyfin/proxy/streamTtl";
 import { accessTokenFromRequest, decodeAccessJwtPayload } from "../request/accessIdentity";
 import ProxyManager from "../jellyfin/proxy/proxyManager";
+import { SubtitleMethod } from "../jellyfin/proxy/proxy";
+import { parseSubtitleStreamIndex } from "../oci/fanoutSubtitles";
 
 export type WatchTogetherRouteDeps = {
     requireJellyfin: (req: Request, res: Response, next: () => void) => void;
@@ -12,6 +14,7 @@ export type WatchTogetherRouteDeps = {
     startFanout?: (opts: {
         itemId: string;
         mediaSourceId?: string;
+        subtitleStreamIndex?: number;
     }) => { jobId: string; playlistUrl?: string | null; reused?: boolean } | null;
     /** Optional: look up fan-out playlist for binding. */
     getFanoutPlaylistUrl?: (jobId: string) => string | null;
@@ -57,11 +60,18 @@ export function registerWatchTogetherRoutes(app: Express, deps: WatchTogetherRou
                 res.status(404).json({ error: "Not available on this host" });
                 return;
             }
-            const { itemId, ttlHours, mediaSourceId, title: titleIn } = req.body || {};
+            const {
+                itemId,
+                ttlHours,
+                mediaSourceId,
+                title: titleIn,
+                subtitleStreamIndex: subtitleRaw,
+            } = req.body || {};
             if (!itemId || typeof itemId !== "string") {
                 res.status(400).json({ error: "itemId required" });
                 return;
             }
+            const subtitleStreamIndex = parseSubtitleStreamIndex(subtitleRaw);
 
             const jwt = accessTokenFromRequest(req);
             const payload = decodeAccessJwtPayload(jwt || "");
@@ -83,12 +93,15 @@ export function registerWatchTogetherRoutes(app: Express, deps: WatchTogetherRou
             let fanoutJobId: string | undefined;
             let streamId: string | null = null;
 
+            const mediaSourceIdClean =
+                typeof mediaSourceId === "string" && mediaSourceId.trim()
+                    ? mediaSourceId.trim()
+                    : undefined;
+
             const fanout = deps.startFanout?.({
                 itemId,
-                mediaSourceId:
-                    typeof mediaSourceId === "string" && mediaSourceId.trim()
-                        ? mediaSourceId.trim()
-                        : undefined,
+                mediaSourceId: mediaSourceIdClean,
+                subtitleStreamIndex,
             });
 
             if (fanout?.jobId) {
@@ -109,11 +122,19 @@ export function registerWatchTogetherRoutes(app: Express, deps: WatchTogetherRou
                     });
                     return;
                 }
+                const proxyOpts: {
+                    mediaSourceId?: string;
+                    subtitleStreamIndex?: number;
+                    subtitleMethod?: SubtitleMethod;
+                } = {};
+                if (mediaSourceIdClean) proxyOpts.mediaSourceId = mediaSourceIdClean;
+                if (subtitleStreamIndex !== undefined) {
+                    proxyOpts.subtitleStreamIndex = subtitleStreamIndex;
+                    proxyOpts.subtitleMethod = SubtitleMethod.Encode;
+                }
                 const proxy = ProxyManager.createProxy(
                     itemId,
-                    typeof mediaSourceId === "string" && mediaSourceId.trim()
-                        ? { mediaSourceId: mediaSourceId.trim() }
-                        : undefined,
+                    Object.keys(proxyOpts).length ? proxyOpts : undefined,
                     wanted.ttlMs,
                 );
                 streamId = proxy.id;
