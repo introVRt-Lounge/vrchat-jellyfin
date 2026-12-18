@@ -20,8 +20,13 @@ import {
     type AudioJobTrack,
 } from "./audioJobs";
 import { joinProgressTracks, preparePercent } from "./ffmpegProgress";
-import { isMostlySilent, parseMixBakeKey, type MixTrack } from "./listenMix";
-import { buildAlbumListenMix } from "./listenMixBuild";
+import {
+    isMostlySilent,
+    parseGenreMixBakeKey,
+    parseMixBakeKey,
+    type MixTrack,
+} from "./listenMix";
+import { buildAlbumListenMix, buildGenreListenMix } from "./listenMixBuild";
 import type { AlbumTrack } from "../jellyfin/albumCatalog";
 
 export function audioBakeDir(): string {
@@ -66,6 +71,19 @@ async function resolveBakeSource(bakeKey: string): Promise<{
     if (mix) {
         const built = await buildAlbumListenMix(mix.albumId, { seed: mix.seed, count: mix.count });
         return { coverItemId: mix.albumId, tracks: built.tracks };
+    }
+    const genreMix = parseGenreMixBakeKey(bakeKey);
+    if (genreMix) {
+        // bake key encodes libraryId in the genre field as libraryId|genre
+        const sep = genreMix.genre.indexOf("|");
+        if (sep < 1) throw new Error("Invalid genre mix bake key");
+        const libraryId = genreMix.genre.slice(0, sep);
+        const genre = genreMix.genre.slice(sep + 1);
+        const built = await buildGenreListenMix(libraryId, genre, {
+            seed: genreMix.seed,
+            count: genreMix.count,
+        });
+        return { coverItemId: built.coverItemId, tracks: built.tracks };
     }
     if (bakeKey.startsWith("mix2:")) {
         throw new Error("This mix bake expired. Open Instant Mix again.");

@@ -2,8 +2,11 @@ import { client } from "../jellyfin";
 import {
     MAX_RECORDINGS_PER_ARTIST,
     MIX_MAX,
+    assembleGenreMix,
     assembleListenMix,
     fetchSimilarArtists,
+    fetchTagRecordings,
+    normalizeGenreName,
     normalizeMixCount,
     selectMixWindow,
     type MixTrack,
@@ -11,6 +14,7 @@ import {
 
 const ARTIST_TRACKS = MAX_RECORDINGS_PER_ARTIST;
 const ARTIST_LOOKUPS = 40;
+const TAG_RECORDING_COUNT = 100;
 
 export type ListenMixWindow = {
     tracks: MixTrack[];
@@ -68,6 +72,43 @@ export async function buildAlbumListenMix(
     const count = Math.min(normalizeMixCount(options.count), pool.length);
     const tracks = selectMixWindow(pool, options.seed, count);
     return {
+        tracks,
+        available: pool.length,
+        count: tracks.length,
+        seed: options.seed,
+        canExtend: tracks.length < Math.min(MIX_MAX, pool.length),
+        max: Math.min(MIX_MAX, pool.length),
+    };
+}
+
+export async function buildGenreListenMix(
+    libraryId: string,
+    genreInput: string,
+    options: { seed: string; count?: number } = { seed: "mix" },
+): Promise<ListenMixWindow & { genre: string; coverItemId: string }> {
+    const genre = normalizeGenreName(genreInput);
+    if (!genre) throw new Error("Genre required");
+
+    const tagRows = await fetchTagRecordings(genre, TAG_RECORDING_COUNT);
+    const preferred = await client.getTracksByRecordingMbids(
+        libraryId,
+        tagRows.map((row) => row.recordingMbid),
+    );
+    const filler = await client.getLocalGenreTracks(libraryId, genre, MIX_MAX * 2);
+    const pool = assembleGenreMix({
+        preferred,
+        filler,
+        limit: MIX_MAX,
+    });
+    if (!pool.length) {
+        throw new Error(`No local tracks found for genre "${genre}"`);
+    }
+
+    const count = Math.min(normalizeMixCount(options.count), pool.length);
+    const tracks = selectMixWindow(pool, options.seed, count);
+    return {
+        genre,
+        coverItemId: tracks[0]?.itemId || libraryId,
         tracks,
         available: pool.length,
         count: tracks.length,

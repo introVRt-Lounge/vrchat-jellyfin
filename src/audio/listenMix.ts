@@ -232,3 +232,147 @@ export async function fetchSimilarArtists(artistMbid: string): Promise<SimilarAr
     }
     throw lastError;
 }
+
+
+export const LISTENBRAINZ_API = "https://api.listenbrainz.org";
+
+export type TagRecording = {
+    recordingMbid: string;
+    percent: number;
+};
+
+export function parseTagRecordings(rows: unknown): TagRecording[] {
+    if (!Array.isArray(rows)) return [];
+    const parsed: TagRecording[] = [];
+    for (const row of rows) {
+        if (!row || typeof row !== "object") continue;
+        const item = row as { recording_mbid?: unknown; percent?: unknown };
+        const recordingMbid =
+            typeof item.recording_mbid === "string" ? item.recording_mbid.trim() : "";
+        const percent = typeof item.percent === "number" ? item.percent : Number(item.percent);
+        if (!recordingMbid || !Number.isFinite(percent)) continue;
+        parsed.push({ recordingMbid, percent });
+    }
+    parsed.sort((a, b) => b.percent - a.percent);
+    return parsed;
+}
+
+export function genreMixBakeKey(
+    libraryId: string,
+    genre: string,
+    seed: string,
+    count: number,
+): string {
+    return `genre1:${encodeURIComponent(`${libraryId}|${genre}`)}:${seed}:${count}`;
+}
+
+export function parseGenreMixBakeKey(
+    bakeKey: string,
+): { genre: string; seed: string; count: number } | null {
+    const match = /^genre1:([^:]+):([^:]+):(\d+)$/.exec(bakeKey);
+    if (!match) return null;
+    const count = Number(match[3]);
+    if (!Number.isFinite(count) || count < 1) return null;
+    try {
+        return { genre: decodeURIComponent(match[1]), seed: match[2], count };
+    } catch {
+        return null;
+    }
+}
+
+export function normalizeGenreName(genre: unknown): string {
+    const value = typeof genre === "string" ? genre.trim() : "";
+    if (!value || value.length > 80) return "";
+    return value;
+}
+
+/**
+ * Prefer ListenBrainz tag-radio recordings that exist locally, then fill from
+ * other local matches while capping each artist.
+ */
+export function assembleGenreMix(opts: {
+    preferred: MixTrack[];
+    filler: MixTrack[];
+    limit: number;
+    maxPerArtist?: number;
+}): MixTrack[] {
+    const limit = opts.limit > 0 ? opts.limit : MIX_BATCH;
+    const maxPerArtist =
+        opts.maxPerArtist && opts.maxPerArtist > 0
+            ? opts.maxPerArtist
+            : MAX_RECORDINGS_PER_ARTIST;
+    const seen = new Set<string>();
+    const perArtist = new Map<string, number>();
+    const mix: MixTrack[] = [];
+    const artistKey = (track: MixTrack) =>
+        (track.artistMbid || track.artist || track.itemId || "").toLowerCase();
+    const push = (track: MixTrack): boolean => {
+        if (!track?.itemId || seen.has(track.itemId) || mix.length >= limit) return false;
+        const key = artistKey(track);
+        const taken = perArtist.get(key) || 0;
+        if (taken >= maxPerArtist) return false;
+        seen.add(track.itemId);
+        perArtist.set(key, taken + 1);
+        mix.push(track);
+        return true;
+    };
+    for (const track of opts.preferred) push(track);
+    for (const track of opts.filler) {
+        if (mix.length >= limit) break;
+        push(track);
+    }
+    return mix;
+}
+
+type TagTransport = (url: string, init: RequestInit) => Promise<Response>;
+let tagTransport: TagTransport | null = null;
+const tagCache = new Map<string, { at: number; rows: TagRecording[] }>();
+
+/** Test seam. Production always uses node-fetch. */
+export function setTagRecordingTransportForTests(transport: TagTransport | null): void {
+    tagTransport = transport;
+    tagCache.clear();
+}
+
+export async function fetchTagRecordings(tag: string, count = 100): Promise<TagRecording[]> {
+    const key = `${tag.toLowerCase()}:${count}`;
+    const cached = tagCache.get(key);
+    if (cached && Date.now() - cached.at < LISTENBRAINZ_CACHE_MS) return cached.rows;
+
+    const url =
+        `${LISTENBRAINZ_API}/1/lb-radio/tags` +
+        `?tag=${encodeURIComponent(tag)}` +
+        `&operator=OR&pop_begin=0&pop_end=100&count=${Math.max(1, Math.min(200, count))}`;
+    const request = tagTransport || ((target: string, init: RequestInit) => fetch(target, init));
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= LISTENBRAINZ_ATTEMPTS; attempt++) {
+        try {
+            const response = await request(url, {
+                agent: ipv4Agent,
+                timeout: LISTENBRAINZ_TIMEOUT_MS,
+                headers: { "User-Agent": "vrchat-jellyfin listen mix" },
+            });
+            if (!response.ok) {
+                const error = new Error(`ListenBrainz tag radio failed (${response.status})`) as Error & {
+                    status?: number;
+                };
+                error.status = response.status;
+                throw error;
+            }
+            const rows = parseTagRecordings(await response.json());
+            tagCache.set(key, { at: Date.now(), rows });
+            return rows;
+        } catch (error) {
+            lastError = error;
+            const status =
+                error && typeof error === "object" && "status" in error
+                    ? Number((error as { status?: unknown }).status)
+                    : 0;
+            const retryable =
+                transientListenBrainzError(error) || status === 502 || status === 503 || status === 504;
+            if (!retryable || attempt === LISTENBRAINZ_ATTEMPTS) throw error;
+            if (!tagTransport) await sleep(300 * attempt);
+        }
+    }
+    throw lastError;
+}

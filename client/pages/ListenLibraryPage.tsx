@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
-import { Input, Card, CardBody, Button } from '@heroui/react';
+import { Input, Card, CardBody, Button, Select, SelectItem } from '@heroui/react';
 import { MagnifyingGlassIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import { formatRuntime } from '../formatRuntime';
 import { fetchUiConfig } from '../uiConfig';
+import AlbumMintModal from '../components/AlbumMintModal';
 import AlbumRequestPanel from '../components/AlbumRequestPanel';
 import AlbumReadyToastWatcher from '../components/AlbumReadyToastWatcher';
 import AlbumWantShelf from '../components/AlbumWantShelf';
@@ -34,6 +35,9 @@ function ListenLibraryPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [albumRequestsEnabled, setAlbumRequestsEnabled] = useState(false);
   const [youtubePasteEnabled, setYoutubePasteEnabled] = useState(true);
+  const [genres, setGenres] = useState<string[]>([]);
+  const [genre, setGenre] = useState('');
+  const [genreMixOpen, setGenreMixOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -47,6 +51,23 @@ function ListenLibraryPage() {
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (!libraryId) return;
+    let cancelled = false;
+    void fetchJsonWithRetry<{ genres: string[] }>(`/music/${libraryId}/genres`)
+      .then((data) => {
+        if (cancelled) return;
+        setGenres(Array.isArray(data.genres) ? data.genres : []);
+      })
+      .catch((err) => {
+        console.error('Error fetching music genres:', err);
+        if (!cancelled) setGenres([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [libraryId]);
 
   useEffect(() => {
     if (!libraryId) return;
@@ -172,6 +193,31 @@ function ListenLibraryPage() {
               : `Latest ${albums.length} additions · press / to search the rest`}
           </p>
         </div>
+        {genres.length > 0 && (
+          <div className="mt-4 flex flex-col sm:flex-row gap-3 sm:items-end max-w-xl">
+            <Select
+              label="Genre mix"
+              placeholder="Pick a genre"
+              selectedKeys={genre ? [genre] : []}
+              onSelectionChange={(keys) => {
+                const value = Array.from(keys)[0];
+                setGenre(typeof value === 'string' ? value : '');
+              }}
+              className="flex-1"
+            >
+              {genres.map((name) => (
+                <SelectItem key={name}>{name}</SelectItem>
+              ))}
+            </Select>
+            <Button
+              color="primary"
+              isDisabled={!genre}
+              onPress={() => setGenreMixOpen(true)}
+            >
+              Start genre mix
+            </Button>
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
@@ -248,6 +294,19 @@ function ListenLibraryPage() {
           <AlbumReadyToastWatcher />
           <AlbumWantShelf />
         </>
+      )}
+
+      {libraryId && genre && (
+        <AlbumMintModal
+          isOpen={genreMixOpen}
+          onClose={() => setGenreMixOpen(false)}
+          albumId={genre}
+          albumName={`${genre} genre mix`}
+          trackCount={20}
+          heading="Genre mix radio"
+          previewPath={`/music/${libraryId}/genres/${encodeURIComponent(genre)}/mix`}
+          streamPath={`/music/${libraryId}/genres/${encodeURIComponent(genre)}/mix`}
+        />
       )}
     </div>
   );

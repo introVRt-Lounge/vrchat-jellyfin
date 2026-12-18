@@ -42,8 +42,14 @@ import {
     startAudioJob,
 } from "../audio/audioJobs";
 import { runAlbumBakeJob, audioBakeDir } from "../audio/albumStream";
-import { mixBakeKey, normalizeMixCount, normalizeMixSeed } from "../audio/listenMix";
-import { buildAlbumListenMix } from "../audio/listenMixBuild";
+import {
+    genreMixBakeKey,
+    mixBakeKey,
+    normalizeGenreName,
+    normalizeMixCount,
+    normalizeMixSeed,
+} from "../audio/listenMix";
+import { buildAlbumListenMix, buildGenreListenMix } from "../audio/listenMixBuild";
 import { bakedAudioFilePath, isBakedAudioProxy, isSafeBakedPath } from "../audio/bakedStream";
 import { parseAlbumListQuery } from "../jellyfin/albumListQuery";
 import { findReusableBake } from "../audio/bakeReuse";
@@ -226,6 +232,57 @@ app.get("/music/:libraryId/albums", requireJellyfin, async (req, res) => {
         logJellyfinError("Error fetching music albums:", error);
         res.status(500).json({ error: "Failed to fetch albums" });
     }
+});
+
+app.get("/music/:libraryId/genres", requireJellyfin, async (req, res) => {
+    try {
+        const genres = await client.listMusicGenres(req.params.libraryId);
+        res.json({ genres });
+    } catch (error) {
+        logJellyfinError("Error fetching music genres:", error);
+        res.status(500).json({ error: "Failed to fetch genres" });
+    }
+});
+
+app.get("/music/:libraryId/genres/:genre/mix", requireJellyfin, async (req, res) => {
+    try {
+        const genre = normalizeGenreName(decodeURIComponent(req.params.genre));
+        if (!genre) {
+            res.status(400).json({ error: "Genre required" });
+            return;
+        }
+        const seed = mixRequestSeed(req.query.seed);
+        const count = normalizeMixCount(req.query.count);
+        const mix = await buildGenreListenMix(req.params.libraryId, genre, { seed, count });
+        res.json({ libraryId: req.params.libraryId, ...mix });
+    } catch (error) {
+        const message = error instanceof Error ? error.message : "Failed to build genre mix";
+        const status = /No local tracks|Genre required/.test(message) ? 404 : 500;
+        if (status === 500) logJellyfinError("Error building genre listen mix:", error);
+        res.status(status).json({ error: message });
+    }
+});
+
+app.post("/music/:libraryId/genres/:genre/mix", requireJellyfin, async (req, res) => {
+    const genre = normalizeGenreName(decodeURIComponent(req.params.genre));
+    if (!genre) {
+        res.status(400).json({ error: "Genre required" });
+        return;
+    }
+    const ttlMs = readBakeTtl(req, res);
+    if (ttlMs == null) return;
+    const seed = normalizeMixSeed(req.body?.seed);
+    if (!seed) {
+        res.status(400).json({ error: "Mix seed required" });
+        return;
+    }
+    const count = normalizeMixCount(req.body?.count);
+    reuseOrStartBake(
+        res,
+        genreMixBakeKey(req.params.libraryId, genre, seed, count),
+        ttlMs,
+        "Genre Mix",
+    );
 });
 
 app.get("/albums/jobs/:jobId", requireJellyfin, (req, res) => {
