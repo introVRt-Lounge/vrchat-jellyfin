@@ -8,6 +8,7 @@ import AlbumRequestPanel from '../components/AlbumRequestPanel';
 import AlbumReadyToastWatcher from '../components/AlbumReadyToastWatcher';
 import AlbumWantShelf from '../components/AlbumWantShelf';
 import YoutubeListenPanel from '../components/YoutubeListenPanel';
+import { fetchJsonWithRetry } from '../../src/httpRetry';
 
 interface AlbumItem {
   itemId: string;
@@ -60,11 +61,7 @@ function ListenLibraryPage() {
       try {
         const params = new URLSearchParams();
         if (q) params.set('q', q);
-        const response = await fetch(`/music/${libraryId}/albums?${params}`);
-        if (!response.ok) {
-          throw new Error(`Failed to fetch albums: ${response.status}`);
-        }
-        const data: AlbumItem[] = await response.json();
+        const data = await fetchJsonWithRetry<AlbumItem[]>(`/music/${libraryId}/albums?${params}`);
         if (cancelled) return;
         setAlbums(data);
       } catch (err) {

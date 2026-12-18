@@ -8,6 +8,7 @@ import MovieReadyToastWatcher from '../components/MovieReadyToastWatcher';
 import { fetchUiConfig } from '../uiConfig';
 import { resolveLibraryItemAction } from '../../src/jellyfin/browseNav';
 import { filterCatalogByQuery } from '../../src/jellyfin/catalogSearch';
+import { fetchJsonWithRetry } from '../../src/httpRetry';
 
 interface LibraryItem {
   itemId: string;
@@ -74,11 +75,7 @@ function LibraryPage() {
         const params = new URLSearchParams();
         params.set('limit', String(CATALOG_LIMIT));
         params.set('offset', '0');
-        const response = await fetch(`/libraries/${libraryId}/items?${params}`);
-        if (!response.ok) {
-          throw new Error(`Failed to fetch items: ${response.status}`);
-        }
-        const data: LibraryItem[] = await response.json();
+        const data = await fetchJsonWithRetry<LibraryItem[]>(`/libraries/${libraryId}/items?${params}`);
         if (cancelled) return;
         setCatalog(data);
         setLibraryType(resolveLibraryType(data, navState.libraryType));
