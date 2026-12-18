@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import DiscordChatEmbed from '../components/DiscordChatEmbed';
 import HomeModeNav from '../components/HomeModeNav';
 import { isListenLibrary } from '../../src/jellyfin/libraryModes';
+import { fetchJsonWithRetry } from '../../src/httpRetry';
 
 interface Library {
   itemId: string;
@@ -21,11 +22,7 @@ function ListenLibrariesPage() {
   useEffect(() => {
     const fetchLibraries = async () => {
       try {
-        const response = await fetch('/libraries');
-        if (!response.ok) {
-          throw new Error(`Failed to fetch libraries: ${response.status}`);
-        }
-        const data: Library[] = await response.json();
+        const data = await fetchJsonWithRetry<Library[]>('/libraries');
         setLibraries(data.filter((lib) => isListenLibrary(lib.type)));
       } catch (err) {
         console.error('Error fetching music libraries:', err);

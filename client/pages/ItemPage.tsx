@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { Button } from '@heroui/react';
 import SubtitleModal from '../components/SubtitleModal';
 import { resolveItemDeeplink } from '../../src/jellyfin/itemDeeplink';
+import { fetchJsonWithRetry } from '../../src/httpRetry';
 
 type Details = {
   itemId: string;
@@ -31,14 +32,7 @@ function ItemPage() {
       setMintOpen(false);
       setMintItem(null);
       try {
-        const res = await fetch(`/items/${itemId}/details`);
-        if (res.status === 404) {
-          throw new Error('Item not found in Jellyfin');
-        }
-        if (!res.ok) {
-          throw new Error(`Failed to load item: ${res.status}`);
-        }
-        const details: Details = await res.json();
+        const details = await fetchJsonWithRetry<Details>(`/items/${itemId}/details`);
         if (cancelled) return;
 
         const next = resolveItemDeeplink({
@@ -75,7 +69,8 @@ function ItemPage() {
       } catch (err) {
         console.error('Item deeplink failed:', err);
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Failed to load item');
+          const message = err instanceof Error ? err.message : 'Failed to load item';
+          setError(message === 'HTTP 404' ? 'Item not found in Jellyfin' : message);
           setLoading(false);
         }
       }

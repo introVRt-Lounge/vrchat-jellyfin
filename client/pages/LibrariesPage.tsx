@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Card, CardBody, CardHeader, Button } from '@heroui/react';
 import { useNavigate } from 'react-router-dom';
 import DiscordChatEmbed from '../components/DiscordChatEmbed';
+import { fetchJsonWithRetry } from '../../src/httpRetry';
 import HomeModeNav from '../components/HomeModeNav';
 import { useSiteConfig } from '../SiteConfigContext';
 import { isWatchLibrary } from '../../src/jellyfin/libraryModes';
@@ -30,11 +31,7 @@ function LibrariesPage() {
   useEffect(() => {
     const fetchLibraries = async () => {
       try {
-        const response = await fetch('/libraries');
-        if (!response.ok) {
-          throw new Error(`Failed to fetch libraries: ${response.status}`);
-        }
-        const data: Library[] = await response.json();
+        const data = await fetchJsonWithRetry<Library[]>('/libraries');
         setLibraries(data.filter((lib) => isWatchLibrary(lib.type)));
       } catch (err) {
         console.error('Error fetching libraries:', err);

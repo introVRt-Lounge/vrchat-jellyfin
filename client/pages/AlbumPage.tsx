@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { Button, Card, CardBody } from '@heroui/react';
 import AlbumMintModal from '../components/AlbumMintModal';
 import { formatRuntime } from '../formatRuntime';
+import { fetchJsonWithRetry } from '../../src/httpRetry';
 
 type AlbumDetails = {
   album: {
@@ -40,19 +41,13 @@ function AlbumPage() {
       setLoading(true);
       setError(null);
       try {
-        const response = await fetch(`/albums/${albumId}`);
-        if (response.status === 404) {
-          throw new Error('Album not found');
-        }
-        if (!response.ok) {
-          throw new Error(`Failed to load album: ${response.status}`);
-        }
-        const data: AlbumDetails = await response.json();
+        const data = await fetchJsonWithRetry<AlbumDetails>(`/albums/${albumId}`);
         if (!cancelled) setDetails(data);
       } catch (err) {
         console.error('Album page failed:', err);
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Failed to load album');
+          const message = err instanceof Error ? err.message : 'Failed to load album';
+          setError(message === 'HTTP 404' ? 'Album not found' : message);
         }
       } finally {
         if (!cancelled) setLoading(false);

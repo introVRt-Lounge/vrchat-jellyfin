@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Card, CardBody, Button } from '@heroui/react';
+import { fetchJsonWithRetry } from '../../src/httpRetry';
 
 interface Season {
   itemId: string;
@@ -26,19 +27,11 @@ function TVShowPage() {
 
       try {
         // First get show details
-        const showResponse = await fetch(`/items/${showId}/details`);
-        if (!showResponse.ok) {
-          throw new Error(`Failed to fetch show details: ${showResponse.status}`);
-        }
-        const showData = await showResponse.json();
+        const showData = await fetchJsonWithRetry(`/items/${showId}/details`);
         setShowName(showData.name || 'Unknown Show');
 
         // Then get seasons
-        const seasonsResponse = await fetch(`/tvshows/${showId}/seasons`);
-        if (!seasonsResponse.ok) {
-          throw new Error(`Failed to fetch seasons: ${seasonsResponse.status}`);
-        }
-        const seasonsData = await seasonsResponse.json();
+        const seasonsData = await fetchJsonWithRetry(`/tvshows/${showId}/seasons`);
         setSeasons(seasonsData);
       } catch (err) {
         console.error('Error fetching seasons:', err);

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Card, CardBody, Button } from '@heroui/react';
 import SubtitleModal from '../components/SubtitleModal';
+import { fetchJsonWithRetry } from '../../src/httpRetry';
 
 interface Episode {
   itemId: string;
@@ -35,19 +36,11 @@ function SeasonPage() {
 
       try {
         // First get season details
-        const seasonResponse = await fetch(`/items/${seasonId}/details`);
-        if (!seasonResponse.ok) {
-          throw new Error(`Failed to fetch season details: ${seasonResponse.status}`);
-        }
-        const seasonData = await seasonResponse.json();
+        const seasonData = await fetchJsonWithRetry(`/items/${seasonId}/details`);
         setSeasonName(seasonData.name || `Season ${seasonData.index || 'Unknown'}`);
 
         // Then get episodes
-        const episodesResponse = await fetch(`/seasons/${seasonId}/episodes`);
-        if (!episodesResponse.ok) {
-          throw new Error(`Failed to fetch episodes: ${episodesResponse.status}`);
-        }
-        const episodesData = await episodesResponse.json();
+        const episodesData = await fetchJsonWithRetry(`/seasons/${seasonId}/episodes`);
         setEpisodes(episodesData);
       } catch (err) {
         console.error('Error fetching episodes:', err);
