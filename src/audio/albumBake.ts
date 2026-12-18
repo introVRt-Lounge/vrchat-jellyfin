@@ -35,6 +35,33 @@ export function audioBitrateKbps(audioBitrate: number): string {
     return `${Math.round(n / 1000)}k`;
 }
 
+const STILL_VIDEO_ARGS = [
+    "-vf",
+    "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p",
+    "-r",
+    "15",
+    "-c:v",
+    "libx264",
+    "-tune",
+    "stillimage",
+    "-pix_fmt",
+    "yuv420p",
+] as const;
+
+/** Fixed square still so per-track mix segments can concat with `-c copy`. */
+const MIX_STILL_VIDEO_ARGS = [
+    "-vf",
+    "scale=720:720:force_original_aspect_ratio=decrease,pad=720:720:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
+    "-r",
+    "15",
+    "-c:v",
+    "libx264",
+    "-tune",
+    "stillimage",
+    "-pix_fmt",
+    "yuv420p",
+] as const;
+
 export function buildAlbumBakeArgs(opts: {
     imagePath: string;
     concatListPath: string;
@@ -55,16 +82,7 @@ export function buildAlbumBakeArgs(opts: {
         "0",
         "-i",
         opts.concatListPath,
-        "-vf",
-        "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p",
-        "-r",
-        "15",
-        "-c:v",
-        "libx264",
-        "-tune",
-        "stillimage",
-        "-pix_fmt",
-        "yuv420p",
+        ...STILL_VIDEO_ARGS,
         "-c:a",
         "aac",
         "-b:a",
@@ -81,6 +99,46 @@ export function buildAlbumBakeArgs(opts: {
         "-nostats",
         opts.outputPath,
     ];
+}
+
+/** One still + one wav into a short MP4 segment (mix per-track covers). */
+export function buildTrackSegmentArgs(opts: {
+    imagePath: string;
+    audioPath: string;
+    outputPath: string;
+    audioBitrate: number;
+}): string[] {
+    return [
+        "-y",
+        "-loop",
+        "1",
+        "-framerate",
+        "1",
+        "-i",
+        opts.imagePath,
+        "-i",
+        opts.audioPath,
+        ...MIX_STILL_VIDEO_ARGS,
+        "-c:a",
+        "aac",
+        "-b:a",
+        audioBitrateKbps(opts.audioBitrate),
+        "-ac",
+        "2",
+        "-ar",
+        "44100",
+        "-shortest",
+        "-movflags",
+        "+faststart",
+        "-progress",
+        "pipe:1",
+        "-nostats",
+        opts.outputPath,
+    ];
+}
+
+export function usesPerTrackCovers(imagePaths: string[] | undefined, trackCount: number): boolean {
+    return Array.isArray(imagePaths) && imagePaths.length === trackCount && trackCount > 0;
 }
 
 export async function normalizeTrackAudio(inputPath: string, outputPath: string): Promise<void> {
@@ -161,40 +219,28 @@ export async function probeTrackDurationMs(filePath: string): Promise<number> {
     return 0;
 }
 
-export async function bakeAlbumMp4(opts: {
-    imagePath: string;
-    trackPaths: string[];
-    outputPath: string;
-    audioBitrate: number;
-    workDir?: string;
-    durationsMs?: number[];
-    onProgress?: (info: {
-        percent: number;
-        outTimeMs: number;
+type BakeProgressFn = (info: {
+    percent: number;
+    outTimeMs: number;
+    durationMs: number;
+    trackIndex: number;
+    trackPercent: number;
+    label: string;
+}) => void;
+
+function runFfmpegWithProgress(
+    args: string[],
+    opts: {
         durationMs: number;
-        trackIndex: number;
-        trackPercent: number;
-        label: string;
-    }) => void;
-}): Promise<void> {
-    if (!opts.trackPaths.length) {
-        throw new Error("Album has no tracks to bake");
-    }
-    const workDir = opts.workDir || path.dirname(opts.outputPath);
-    await mkdir(workDir, { recursive: true });
-    const concatListPath = path.join(workDir, "tracks.txt");
-    await writeFile(concatListPath, buildConcatList(opts.trackPaths), "utf8");
-    const durationsMs = opts.durationsMs && opts.durationsMs.length === opts.trackPaths.length
-        ? opts.durationsMs
-        : await Promise.all(opts.trackPaths.map((p) => probeTrackDurationMs(p)));
-    const durationMs = durationsMs.reduce((sum, n) => sum + (n > 0 ? n : 0), 0);
-    const args = buildAlbumBakeArgs({
-        imagePath: opts.imagePath,
-        concatListPath,
-        outputPath: opts.outputPath,
-        audioBitrate: opts.audioBitrate,
-    });
-    await new Promise<void>((resolve, reject) => {
+        durationsMs: number[];
+        trackOffsetMs?: number;
+        trackCount: number;
+        onProgress?: BakeProgressFn;
+        failLabel: string;
+    },
+): Promise<void> {
+    const trackOffsetMs = opts.trackOffsetMs || 0;
+    return new Promise<void>((resolve, reject) => {
         const child = spawn(ffmpegBinary(), args, { stdio: ["ignore", "pipe", "pipe"] });
         let stderr = "";
         let buf = "";
@@ -205,15 +251,16 @@ export async function bakeAlbumMp4(opts: {
             for (const line of lines) {
                 const tick = parseFfmpegProgressLine(line);
                 if (!tick || tick.outTimeMs == null) continue;
-                const percent = encodePercent(tick.outTimeMs, durationMs);
-                const at = trackAtTime(durationsMs, tick.outTimeMs);
+                const absoluteOut = trackOffsetMs + tick.outTimeMs;
+                const percent = encodePercent(absoluteOut, opts.durationMs);
+                const at = trackAtTime(opts.durationsMs, absoluteOut);
                 opts.onProgress?.({
                     percent,
-                    outTimeMs: tick.outTimeMs,
-                    durationMs,
+                    outTimeMs: absoluteOut,
+                    durationMs: opts.durationMs,
                     trackIndex: at.index,
                     trackPercent: at.trackPercent,
-                    label: `Joining track ${at.index + 1} of ${opts.trackPaths.length}`,
+                    label: `Joining track ${at.index + 1} of ${opts.trackCount}`,
                 });
             }
         });
@@ -222,23 +269,116 @@ export async function bakeAlbumMp4(opts: {
             if (stderr.length > 8000) stderr = stderr.slice(-8000);
         });
         child.on("error", (err) => {
-            reject(new Error(`Album bake failed: ${err.message}`));
+            reject(new Error(`${opts.failLabel}: ${err.message}`));
         });
         child.on("close", (code) => {
             if (code === 0) {
-                opts.onProgress?.({
-                    percent: 99,
-                    outTimeMs: durationMs,
-                    durationMs,
-                    trackIndex: Math.max(0, opts.trackPaths.length - 1),
-                    trackPercent: 100,
-                    label: "Finishing MP4",
-                });
                 resolve();
                 return;
             }
-            reject(new Error(`Album bake failed: ffmpeg exited ${code}${stderr ? `: ${stderr.trim()}` : ""}`));
+            reject(
+                new Error(
+                    `${opts.failLabel}: ffmpeg exited ${code}${stderr ? `: ${stderr.trim()}` : ""}`,
+                ),
+            );
         });
+    });
+}
+
+export async function bakeAlbumMp4(opts: {
+    imagePath: string;
+    /** When set (same length as trackPaths), each track keeps its own still. */
+    imagePaths?: string[];
+    trackPaths: string[];
+    outputPath: string;
+    audioBitrate: number;
+    workDir?: string;
+    durationsMs?: number[];
+    onProgress?: BakeProgressFn;
+}): Promise<void> {
+    if (!opts.trackPaths.length) {
+        throw new Error("Album has no tracks to bake");
+    }
+    const workDir = opts.workDir || path.dirname(opts.outputPath);
+    await mkdir(workDir, { recursive: true });
+    const durationsMs =
+        opts.durationsMs && opts.durationsMs.length === opts.trackPaths.length
+            ? opts.durationsMs
+            : await Promise.all(opts.trackPaths.map((p) => probeTrackDurationMs(p)));
+    const durationMs = durationsMs.reduce((sum, n) => sum + (n > 0 ? n : 0), 0);
+
+    if (usesPerTrackCovers(opts.imagePaths, opts.trackPaths.length)) {
+        const imagePaths = opts.imagePaths!;
+        const segmentPaths: string[] = [];
+        let elapsed = 0;
+        for (let i = 0; i < opts.trackPaths.length; i += 1) {
+            const segmentPath = path.join(workDir, `seg-${String(i + 1).padStart(3, "0")}.mp4`);
+            const args = buildTrackSegmentArgs({
+                imagePath: imagePaths[i],
+                audioPath: opts.trackPaths[i],
+                outputPath: segmentPath,
+                audioBitrate: opts.audioBitrate,
+            });
+            await runFfmpegWithProgress(args, {
+                durationMs,
+                durationsMs,
+                trackOffsetMs: elapsed,
+                trackCount: opts.trackPaths.length,
+                onProgress: opts.onProgress,
+                failLabel: `Mix segment ${i + 1} bake failed`,
+            });
+            segmentPaths.push(segmentPath);
+            elapsed += durationsMs[i] > 0 ? durationsMs[i] : 0;
+        }
+        const concatListPath = path.join(workDir, "segments.txt");
+        await writeFile(concatListPath, buildConcatList(segmentPaths), "utf8");
+        await execFileAsync(ffmpegBinary(), [
+            "-y",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            concatListPath,
+            "-c",
+            "copy",
+            "-movflags",
+            "+faststart",
+            opts.outputPath,
+        ]);
+        opts.onProgress?.({
+            percent: 99,
+            outTimeMs: durationMs,
+            durationMs,
+            trackIndex: Math.max(0, opts.trackPaths.length - 1),
+            trackPercent: 100,
+            label: "Finishing MP4",
+        });
+        return;
+    }
+
+    const concatListPath = path.join(workDir, "tracks.txt");
+    await writeFile(concatListPath, buildConcatList(opts.trackPaths), "utf8");
+    const args = buildAlbumBakeArgs({
+        imagePath: opts.imagePath,
+        concatListPath,
+        outputPath: opts.outputPath,
+        audioBitrate: opts.audioBitrate,
+    });
+    await runFfmpegWithProgress(args, {
+        durationMs,
+        durationsMs,
+        trackCount: opts.trackPaths.length,
+        onProgress: opts.onProgress,
+        failLabel: "Album bake failed",
+    });
+    opts.onProgress?.({
+        percent: 99,
+        outTimeMs: durationMs,
+        durationMs,
+        trackIndex: Math.max(0, opts.trackPaths.length - 1),
+        trackPercent: 100,
+        label: "Finishing MP4",
     });
 }
 
