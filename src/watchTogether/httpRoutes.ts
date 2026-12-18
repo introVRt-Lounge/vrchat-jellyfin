@@ -1,4 +1,5 @@
 import type { Express, Request, Response } from "express";
+import { resolveSiteProfileFromHeaders } from "../webserver/siteProfile";
 import WatchTogetherManager from "./sessionManager";
 import { allowsExtendedTtl, resolveTtlMs } from "../jellyfin/proxy/streamTtl";
 import { accessTokenFromRequest, decodeAccessJwtPayload } from "../request/accessIdentity";
@@ -51,6 +52,11 @@ function setHostCookie(res: Response, sessionId: string, hostSecret: string, ttl
 export function registerWatchTogetherRoutes(app: Express, deps: WatchTogetherRouteDeps) {
     app.post("/api/watch-together", deps.requireJellyfin, async (req, res) => {
         try {
+            const site = resolveSiteProfileFromHeaders(req.headers);
+            if (!site.features.playTogether) {
+                res.status(404).json({ error: "Not available on this host" });
+                return;
+            }
             const { itemId, ttlHours, mediaSourceId, title: titleIn } = req.body || {};
             if (!itemId || typeof itemId !== "string") {
                 res.status(400).json({ error: "itemId required" });

@@ -3,6 +3,7 @@ import { Card, CardBody, CardHeader, Button } from '@heroui/react';
 import { useNavigate } from 'react-router-dom';
 import DiscordChatEmbed from '../components/DiscordChatEmbed';
 import HomeModeNav from '../components/HomeModeNav';
+import { useSiteConfig } from '../SiteConfigContext';
 import { isWatchLibrary } from '../../src/jellyfin/libraryModes';
 
 interface Library {
@@ -20,6 +21,7 @@ function libraryLabel(type: string): string {
 }
 
 function LibrariesPage() {
+  const site = useSiteConfig();
   const [libraries, setLibraries] = useState<Library[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -53,17 +55,15 @@ function LibrariesPage() {
 
   const brandHeader = (
     <header className="mb-8 sm:mb-10">
-      <p className="lounge-eyebrow mb-2">IntroVRt Lounge</p>
+      <p className="lounge-eyebrow mb-2">{site.brandName}</p>
       <h1 className="lounge-title text-2xl sm:text-4xl font-bold mb-2">
-        VRChat Jellyfin
+        {site.productName}
       </h1>
-      <p className="lounge-sub">
-        Pick a library, mint a stream URL, paste it into VRChat.
-      </p>
+      <p className="lounge-sub">{site.tagline}</p>
     </header>
   );
 
-  const modeNav = <HomeModeNav mode="watch" />;
+  const modeNav = site.features.listen ? <HomeModeNav mode="watch" /> : null;
 
   if (loading) {
     return (

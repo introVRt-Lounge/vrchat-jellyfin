@@ -31,11 +31,12 @@ describe("buildUiConfig", () => {
         });
     });
 
-    it("defaults theme to default; accepts lounge", () => {
-        assert.equal(buildUiConfig({}).theme, "default");
-        assert.equal(buildUiConfig({ UI_THEME: "lounge" }).theme, "lounge");
-        assert.equal(buildUiConfig({ UI_THEME: "LOUNGE" }).theme, "lounge");
+    it("defaults theme from lounge site profile", () => {
+        // Empty env bag → lounge host defaults (theme lounge).
+        assert.equal(buildUiConfig({}).theme, "lounge");
+        assert.equal(buildUiConfig({}).siteId, "lounge");
         assert.equal(parseUiTheme("nope"), "default");
+        assert.equal(parseUiTheme("lounge"), "lounge");
     });
 
     it("exposes stream URL duration presets", () => {
