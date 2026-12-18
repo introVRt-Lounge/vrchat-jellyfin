@@ -14,6 +14,11 @@ import {
 import { isFanoutCinemaReady } from '../fanoutCinema';
 import { useSiteConfig } from '../SiteConfigContext';
 import { resetShareMode, type ShareMode } from '../../src/webserver/shareMode';
+import {
+  defaultShareSubtitleIndex,
+  shareSubtitleIndexFromSelectKey,
+  shareSubtitleSelectKey,
+} from '../../src/webserver/shareSubtitles';
 import { fetchUiConfig, type StreamDurationOption } from '../uiConfig';
 
 interface Subtitle {
@@ -88,8 +93,9 @@ function SubtitleModal({
   const [shareMode, setShareMode] = useState<ShareMode | null>(() =>
     resetShareMode(vrchatMint),
   );
-  const [selectedSubtitleIndex, setSelectedSubtitleIndex] = useState<number | null>(null);
-  const [subtitleChosen, setSubtitleChosen] = useState(false);
+  const [selectedSubtitleIndex, setSelectedSubtitleIndex] = useState<number | null>(
+    () => defaultShareSubtitleIndex(),
+  );
   const [generatedUrl, setGeneratedUrl] = useState<string>('');
   const [expiresAt, setExpiresAt] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -128,8 +134,7 @@ function SubtitleModal({
     // FriendPlay has no destination radio — keep watchTogether selected or the
     // form (subtitles / TTL / Start) never mounts. Lounge still starts at null.
     setShareMode(resetShareMode(vrchatMint));
-    setSelectedSubtitleIndex(null);
-    setSubtitleChosen(false);
+    setSelectedSubtitleIndex(defaultShareSubtitleIndex());
     setGeneratedUrl('');
     setExpiresAt(null);
     setError(null);
@@ -201,8 +206,7 @@ function SubtitleModal({
   useEffect(() => {
     if (!selectedSource) return;
     setSubtitles(selectedSource.subtitles);
-    setSelectedSubtitleIndex(null);
-    setSubtitleChosen(false);
+    setSelectedSubtitleIndex(defaultShareSubtitleIndex());
     setGeneratedUrl('');
   }, [selectedSourceKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -212,7 +216,7 @@ function SubtitleModal({
     setFanoutProgress(null);
 
     const mediaSourceId = selectedSource?.id || undefined;
-    const subtitleIndex = subtitleChosen ? selectedSubtitleIndex : null;
+    const subtitleIndex = selectedSubtitleIndex;
 
     try {
       if (useFanout) {
@@ -434,12 +438,7 @@ function SubtitleModal({
       })
     : null;
 
-  const subtitleSelectValue =
-    !subtitleChosen
-      ? ''
-      : selectedSubtitleIndex == null
-        ? 'none'
-        : String(selectedSubtitleIndex);
+  const subtitleSelectValue = shareSubtitleSelectKey(selectedSubtitleIndex);
 
   return (
     <Modal
@@ -574,20 +573,17 @@ function SubtitleModal({
                   <Select
                     label="Subtitles"
                     aria-label="Subtitle track"
-                    selectedKeys={
-                      subtitleSelectValue ? new Set([subtitleSelectValue]) : new Set()
-                    }
+                    selectedKeys={new Set([subtitleSelectValue])}
                     onSelectionChange={(keys) => {
                       const key = Array.from(keys as Set<string>)[0];
                       if (!key) return;
-                      setSubtitleChosen(true);
-                      setSelectedSubtitleIndex(key === 'none' ? null : Number(key));
+                      setSelectedSubtitleIndex(shareSubtitleIndexFromSelectKey(key));
                     }}
                     size="sm"
                     description={
                       shareMode === 'watchTogether'
-                        ? `Burned into the ${playLabel} bake when the pipeline supports it.`
-                        : 'Burned into the stream for the headset.'
+                        ? `Defaults to none. Change only if you want burns in the ${playLabel} bake.`
+                        : 'Defaults to none. Change only if you want burns for the headset.'
                     }
                   >
                     <SelectItem key="none" textValue="No subtitles">
@@ -684,7 +680,6 @@ function SubtitleModal({
                         <Button
                           color="secondary"
                           isLoading={watchLoading}
-                          isDisabled={!subtitleChosen}
                           onPress={() => void startWatchTogether()}
                         >
                           Start {playLabel}
@@ -737,11 +732,6 @@ function SubtitleModal({
                           )}
                         </div>
                       )}
-                      {!subtitleChosen && (
-                        <p className="text-xs text-gray-500">
-                          Pick a subtitle option above (No subtitles is fine).
-                        </p>
-                      )}
                     </div>
                   )}
 
@@ -751,16 +741,10 @@ function SubtitleModal({
                       <Button
                         color="primary"
                         isLoading={loading}
-                        isDisabled={!subtitleChosen}
                         onPress={() => void mintVrchatLink()}
                       >
                         {useFanout ? 'Bake VRChat group link' : 'Mint VRChat link'}
                       </Button>
-                      {!subtitleChosen && (
-                        <p className="text-xs text-gray-500">
-                          Pick a subtitle option above (No subtitles is fine).
-                        </p>
-                      )}
                       {fanoutProgress && (
                         <p className="text-xs text-blue-300" role="status">
                           {fanoutProgress}
