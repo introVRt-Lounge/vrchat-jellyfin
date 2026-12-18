@@ -23,7 +23,8 @@ type IdentityFetcher = (token: string) => Promise<Record<string, unknown> | null
 const SNOWFLAKE = /^\d{17,20}$/;
 const DEFAULT_IDENTITY_URLS = [
     "https://vrchat.introvrtlounge.com/cdn-cgi/access/get-identity",
-    "https://introvrtlounge.cloudflareaccess.com/cdn-cgi/access/get-identity",
+    // Zero Trust team domain (renamed from introvrtlounge → hg-access).
+    "https://hg-access.cloudflareaccess.com/cdn-cgi/access/get-identity",
 ];
 
 let identityFetcher: IdentityFetcher | null = null;
