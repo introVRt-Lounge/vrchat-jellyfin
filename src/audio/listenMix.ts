@@ -17,8 +17,22 @@ export type MixTrack = {
     name: string | null;
     artist: string | null;
     artistMbid?: string | null;
+    /** Parent MusicAlbum id when known - used for cover fallback. */
+    albumId?: string | null;
     runtimeTicks?: number | null;
 };
+
+/** Prefer track Primary, then album art (Jellyfin Audio often has no own Primary). */
+export function mixCoverCandidateIds(track: Pick<MixTrack, "itemId" | "albumId">): string[] {
+    const ids: string[] = [];
+    const push = (raw: string | null | undefined) => {
+        const id = typeof raw === "string" ? raw.trim() : "";
+        if (id && !ids.includes(id)) ids.push(id);
+    };
+    push(track.itemId);
+    push(track.albumId);
+    return ids;
+}
 
 export type SimilarArtist = {
     name: string;

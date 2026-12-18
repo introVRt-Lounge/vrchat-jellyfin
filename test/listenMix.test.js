@@ -200,6 +200,7 @@ describe("ListenBrainz genre tag radio", () => {
         parseGenreMixBakeKey,
         isPerTrackCoverBakeKey,
         mixBakeKey,
+        mixCoverCandidateIds,
         normalizeGenreName,
         MAX_RECORDINGS_PER_ARTIST,
     } = require("../dist/audio/listenMix");
@@ -253,5 +254,14 @@ describe("ListenBrainz genre tag radio", () => {
         assert.equal(isPerTrackCoverBakeKey(key), true);
         assert.equal(isPerTrackCoverBakeKey(mixBakeKey("album", "seed", 20)), true);
         assert.equal(isPerTrackCoverBakeKey("plain-album-id"), false);
+    });
+
+    it("prefers track Primary then album art for mix cover candidates", () => {
+        assert.deepEqual(mixCoverCandidateIds({ itemId: "track-1", albumId: "album-9" }), [
+            "track-1",
+            "album-9",
+        ]);
+        assert.deepEqual(mixCoverCandidateIds({ itemId: "track-1", albumId: "track-1" }), ["track-1"]);
+        assert.deepEqual(mixCoverCandidateIds({ itemId: "track-1", albumId: null }), ["track-1"]);
     });
 });

@@ -38,6 +38,7 @@ export async function buildAlbumListenMix(
         name: track.name,
         artist: album.album.artist,
         artistMbid: album.musicBrainzArtistId,
+        albumId,
         runtimeTicks: track.runtimeTicks,
     }));
 
@@ -58,7 +59,16 @@ export async function buildAlbumListenMix(
         if (filled.length >= MIX_MAX) break;
         lookups += 1;
         const local = await client.getLocalArtistTracks(artist.name, artist.mbid, ARTIST_TRACKS);
-        if (local.length) localTracksByArtist[artist.mbid] = local;
+        if (local.length) {
+            localTracksByArtist[artist.mbid] = local.map((track) => ({
+                itemId: track.itemId,
+                name: track.name,
+                artist: track.artist,
+                artistMbid: track.artistMbid,
+                albumId: track.albumId ?? null,
+                runtimeTicks: track.runtimeTicks,
+            }));
+        }
     }
 
     const pool = assembleListenMix({
