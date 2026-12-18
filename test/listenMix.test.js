@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 
 const {
     JELLYFIN_LISTENBRAINZ_ALGORITHM,
+    MAX_RECORDINGS_PER_ARTIST,
     assembleListenMix,
     mixBakeKey,
     parseSimilarArtists,
@@ -58,6 +59,35 @@ describe("ListenBrainz mix", () => {
         );
     });
 
+    it("caps seed album and neighbor artists like ListenBrainz max_recordings_per_artist", () => {
+        assert.equal(MAX_RECORDINGS_PER_ARTIST, 5);
+        const seedTracks = Array.from({ length: 15 }, (_, index) => ({
+            itemId: `e${index}`,
+            name: `Enigma ${index}`,
+            artist: "Enigma",
+            artistMbid: "enigma",
+        }));
+        const enya = Array.from({ length: 8 }, (_, index) => ({
+            itemId: `n${index}`,
+            name: `Enya ${index}`,
+            artist: "Enya",
+            artistMbid: "enya",
+        }));
+        const mix = assembleListenMix({
+            seedTracks,
+            similarArtists: [{ name: "Enya", mbid: "enya", score: 456 }],
+            localTracksByArtist: { enya },
+            limit: 20,
+        });
+        const seedCount = mix.filter((track) => track.artistMbid === "enigma").length;
+        const enyaCount = mix.filter((track) => track.artistMbid === "enya").length;
+        assert.equal(seedCount, 5);
+        assert.equal(enyaCount, 5);
+        assert.equal(mix.length, 10);
+        // Was 15/20 (mostly seed album); now seed is capped, not a majority.
+        assert.ok(seedCount <= mix.length / 2);
+    });
+
     it("does not treat a substring artist hit as the ListenBrainz neighbor", () => {
         assert.equal(artistNameMatches("Era", "Era"), true);
         assert.equal(artistNameMatches("Era", "Eraserhead"), false);
@@ -67,7 +97,7 @@ describe("ListenBrainz mix", () => {
     it("versions the bake key so a shuffled extension is not the old 20-track bake", () => {
         assert.equal(
             mixBakeKey("d7cc9e39055d1041610a803bb69af0c4", "seed-a", 40),
-            "mix3:d7cc9e39055d1041610a803bb69af0c4:seed-a:40",
+            "mix4:d7cc9e39055d1041610a803bb69af0c4:seed-a:40",
         );
         assert.notEqual(
             mixBakeKey("d7cc9e39055d1041610a803bb69af0c4", "seed-a", 20),
