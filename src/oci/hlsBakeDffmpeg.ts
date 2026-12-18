@@ -49,6 +49,8 @@ function buildFfmpegArgs(
         args.push("-t", String(cfg.maxSeconds));
     }
     args.push("-i", inputUrl);
+    // Softsubs would auto-map into HLS as .vtt sidecars; burn-in uses Jellyfin Encode input.
+    args.push("-map", "0:v:0", "-map", "0:a:0?", "-sn");
 
     const encoder = cfg.videoEncoder || "libx264";
     if (encoder === "h264_nvenc") {
