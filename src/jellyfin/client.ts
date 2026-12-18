@@ -592,7 +592,7 @@ export default class JellyfinClient {
         artistName: string,
         artistMbid: string,
         limit = 4,
-    ): Promise<Array<AlbumTrack & { artist: string | null; artistMbid: string | null }>> {
+    ): Promise<Array<AlbumTrack & { artist: string | null; artistMbid: string | null; albumId: string | null }>> {
         const artists = await getItemsApi(this._api).getItems({
             userId: this.userId!,
             searchTerm: artistName,
@@ -616,7 +616,9 @@ export default class JellyfinClient {
             limit,
             fields: [ItemFields.ProviderIds],
         });
-        const rows: Array<AlbumTrack & { artist: string | null; artistMbid: string | null }> = [];
+        const rows: Array<
+            AlbumTrack & { artist: string | null; artistMbid: string | null; albumId: string | null }
+        > = [];
         for (const item of tracks.data.Items || []) {
             const track = mapAlbumTrack(item);
             if (!track) continue;
@@ -624,6 +626,7 @@ export default class JellyfinClient {
                 ...track,
                 artist: item.AlbumArtist || item.Artists?.[0] || artistName,
                 artistMbid: item.ProviderIds?.MusicBrainzArtist || artistMbid,
+                albumId: item.AlbumId || item.ParentId || null,
             });
         }
         return rows;
@@ -683,6 +686,7 @@ export default class JellyfinClient {
                 name: mapped.name,
                 artist: item.AlbumArtist || item.Artists?.[0] || null,
                 artistMbid: item.ProviderIds?.MusicBrainzArtist || null,
+                albumId: item.AlbumId || item.ParentId || null,
                 runtimeTicks: mapped.runtimeTicks,
             });
         }
@@ -725,6 +729,7 @@ export default class JellyfinClient {
                     name: mapped.name,
                     artist: item.AlbumArtist || item.Artists?.[0] || null,
                     artistMbid: item.ProviderIds?.MusicBrainzArtist || null,
+                    albumId: item.AlbumId || item.ParentId || null,
                     runtimeTicks: mapped.runtimeTicks,
                 };
                 tracks.push(track);

@@ -97,7 +97,7 @@ describe("ListenBrainz mix", () => {
     it("versions the bake key so a shuffled extension is not the old 20-track bake", () => {
         assert.equal(
             mixBakeKey("d7cc9e39055d1041610a803bb69af0c4", "seed-a", 40),
-            "mix4:d7cc9e39055d1041610a803bb69af0c4:seed-a:40",
+            "mix5:d7cc9e39055d1041610a803bb69af0c4:seed-a:40",
         );
         assert.notEqual(
             mixBakeKey("d7cc9e39055d1041610a803bb69af0c4", "seed-a", 20),
@@ -198,6 +198,9 @@ describe("ListenBrainz genre tag radio", () => {
         assembleGenreMix,
         genreMixBakeKey,
         parseGenreMixBakeKey,
+        isPerTrackCoverBakeKey,
+        mixBakeKey,
+        mixCoverCandidateIds,
         normalizeGenreName,
         MAX_RECORDINGS_PER_ARTIST,
     } = require("../dist/audio/listenMix");
@@ -240,7 +243,7 @@ describe("ListenBrainz genre tag radio", () => {
 
     it("round-trips genre bake keys with library id", () => {
         const key = genreMixBakeKey("lib1", "Ambient", "seed-a", 40);
-        assert.equal(key, "genre1:lib1%7CAmbient:seed-a:40");
+        assert.equal(key, "genre2:lib1%7CAmbient:seed-a:40");
         assert.deepEqual(parseGenreMixBakeKey(key), {
             genre: "lib1|Ambient",
             seed: "seed-a",
@@ -248,5 +251,17 @@ describe("ListenBrainz genre tag radio", () => {
         });
         assert.equal(normalizeGenreName("  Ambient  "), "Ambient");
         assert.equal(normalizeGenreName(""), "");
+        assert.equal(isPerTrackCoverBakeKey(key), true);
+        assert.equal(isPerTrackCoverBakeKey(mixBakeKey("album", "seed", 20)), true);
+        assert.equal(isPerTrackCoverBakeKey("plain-album-id"), false);
+    });
+
+    it("prefers track Primary then album art for mix cover candidates", () => {
+        assert.deepEqual(mixCoverCandidateIds({ itemId: "track-1", albumId: "album-9" }), [
+            "track-1",
+            "album-9",
+        ]);
+        assert.deepEqual(mixCoverCandidateIds({ itemId: "track-1", albumId: "track-1" }), ["track-1"]);
+        assert.deepEqual(mixCoverCandidateIds({ itemId: "track-1", albumId: null }), ["track-1"]);
     });
 });

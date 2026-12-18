@@ -11,7 +11,13 @@ import fetch from "node-fetch";
 import { client } from "../jellyfin";
 import { withJellyfinAuthRetry } from "../jellyfin/authRetry";
 import ProxyManager from "../jellyfin/proxy/proxyManager";
-import { bakeAlbumMp4, normalizeTrackAudio, probeTrackDurationMs, probeTrackSilence, writeFallbackCover } from "./albumBake";
+import {
+    bakeAlbumMp4,
+    normalizeTrackAudio,
+    probeTrackDurationMs,
+    probeTrackSilence,
+    writeFallbackCover,
+} from "./albumBake";
 import {
     setAudioJobTracks,
     updateAudioJobProgress,
@@ -22,6 +28,8 @@ import {
 import { joinProgressTracks, preparePercent } from "./ffmpegProgress";
 import {
     isMostlySilent,
+    isPerTrackCoverBakeKey,
+    mixCoverCandidateIds,
     parseGenreMixBakeKey,
     parseMixBakeKey,
     type MixTrack,
@@ -54,11 +62,12 @@ async function downloadToFile(urlFor: () => string, dest: string): Promise<void>
     }, () => client.authenticate());
 }
 
-function asMixTrack(track: AlbumTrack, artist: string | null): MixTrack {
+function asMixTrack(track: AlbumTrack, artist: string | null, albumId: string | null = null): MixTrack {
     return {
         itemId: track.itemId,
         name: track.name,
         artist,
+        albumId,
         runtimeTicks: track.runtimeTicks,
     };
 }
@@ -85,7 +94,7 @@ async function resolveBakeSource(bakeKey: string): Promise<{
         });
         return { coverItemId: built.coverItemId, tracks: built.tracks };
     }
-    if (bakeKey.startsWith("mix2:")) {
+    if (/^mix[2-4]:/.test(bakeKey) || bakeKey.startsWith("genre1:")) {
         throw new Error("This mix bake expired. Open Instant Mix again.");
     }
 
@@ -94,7 +103,7 @@ async function resolveBakeSource(bakeKey: string): Promise<{
         if (!album.tracks.length) throw new Error("Album has no tracks");
         return {
             coverItemId: bakeKey,
-            tracks: album.tracks.map((track) => asMixTrack(track, album.album.artist)),
+            tracks: album.tracks.map((track) => asMixTrack(track, album.album.artist, bakeKey)),
         };
     }
 
@@ -102,7 +111,7 @@ async function resolveBakeSource(bakeKey: string): Promise<{
     if (!audio) throw new Error("Track not found");
     return {
         coverItemId: audio.albumId || bakeKey,
-        tracks: [asMixTrack(audio.track, audio.artist)],
+        tracks: [asMixTrack(audio.track, audio.artist, audio.albumId)],
     };
 }
 
@@ -137,12 +146,26 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
 
     try {
         const coverPath = path.join(workDir, "cover.jpg");
-        const image = await client.getItemImage(source.coverItemId, "Primary", {
-            maxWidth: 720,
-            maxHeight: 720,
-        });
-        if (image.ok && image.body) {
-            await pipeline(image.body, createWriteStream(coverPath));
+        const perTrackCovers = isPerTrackCoverBakeKey(job.albumId);
+        const tryFetchCover = async (itemId: string, dest: string): Promise<boolean> => {
+            const image = await client.getItemImage(itemId, "Primary", {
+                maxWidth: 720,
+                maxHeight: 720,
+            });
+            if (image.ok && image.body) {
+                await pipeline(image.body, createWriteStream(dest));
+                return true;
+            }
+            return false;
+        };
+        const fetchCover = async (itemIds: string[], dest: string): Promise<void> => {
+            for (const itemId of itemIds) {
+                if (await tryFetchCover(itemId, dest)) return;
+            }
+            await writeFallbackCover(dest);
+        };
+        if (!perTrackCovers) {
+            await fetchCover([source.coverItemId], coverPath);
         } else {
             await writeFallbackCover(coverPath);
         }
@@ -150,6 +173,8 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
         const kept: MixTrack[] = [];
         const keptSourceIndexes: number[] = [];
         const trackPaths: string[] = [];
+        const imagePaths: string[] = [];
+        const coverCache = new Map<string, string>();
         const durationsMs: number[] = [];
         const total = source.tracks.length;
         for (let i = 0; i < total; i++) {
@@ -211,6 +236,17 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
             );
             await normalizeTrackAudio(raw, dest);
             const durationMs = (await probeTrackDurationMs(dest)) || Math.round((silence.durationSec || 1) * 1000);
+            if (perTrackCovers) {
+                const candidates = mixCoverCandidateIds(track);
+                const cacheKey = candidates.join("|") || track.itemId;
+                let trackCover = coverCache.get(cacheKey);
+                if (!trackCover) {
+                    trackCover = path.join(workDir, `cover-${track.itemId}.jpg`);
+                    await fetchCover(candidates, trackCover);
+                    coverCache.set(cacheKey, trackCover);
+                }
+                imagePaths.push(trackCover);
+            }
             stages[i] = { stage: "ready", percent: 100 };
             kept.push(track);
             keptSourceIndexes.push(i);
@@ -239,6 +275,7 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
         let joinWrite = Promise.resolve();
         await bakeAlbumMp4({
             imagePath: coverPath,
+            imagePaths: perTrackCovers ? imagePaths : undefined,
             trackPaths,
             outputPath,
             audioBitrate: audioBitrate(),

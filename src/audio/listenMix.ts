@@ -17,8 +17,22 @@ export type MixTrack = {
     name: string | null;
     artist: string | null;
     artistMbid?: string | null;
+    /** Parent MusicAlbum id when known - used for cover fallback. */
+    albumId?: string | null;
     runtimeTicks?: number | null;
 };
+
+/** Prefer track Primary, then album art (Jellyfin Audio often has no own Primary). */
+export function mixCoverCandidateIds(track: Pick<MixTrack, "itemId" | "albumId">): string[] {
+    const ids: string[] = [];
+    const push = (raw: string | null | undefined) => {
+        const id = typeof raw === "string" ? raw.trim() : "";
+        if (id && !ids.includes(id)) ids.push(id);
+    };
+    push(track.itemId);
+    push(track.albumId);
+    return ids;
+}
 
 export type SimilarArtist = {
     name: string;
@@ -32,11 +46,11 @@ export const MIX_MAX = 100;
 export const MAX_RECORDINGS_PER_ARTIST = 5;
 
 export function mixBakeKey(albumId: string, seed: string, count: number): string {
-    return `mix4:${albumId}:${seed}:${count}`;
+    return `mix5:${albumId}:${seed}:${count}`;
 }
 
 export function parseMixBakeKey(bakeKey: string): { albumId: string; seed: string; count: number } | null {
-    const match = /^mix4:([^:]+):([^:]+):(\d+)$/.exec(bakeKey);
+    const match = /^mix5:([^:]+):([^:]+):(\d+)$/.exec(bakeKey);
     if (!match) return null;
     const count = Number(match[3]);
     if (!Number.isFinite(count) || count < 1) return null;
@@ -263,13 +277,13 @@ export function genreMixBakeKey(
     seed: string,
     count: number,
 ): string {
-    return `genre1:${encodeURIComponent(`${libraryId}|${genre}`)}:${seed}:${count}`;
+    return `genre2:${encodeURIComponent(`${libraryId}|${genre}`)}:${seed}:${count}`;
 }
 
 export function parseGenreMixBakeKey(
     bakeKey: string,
 ): { genre: string; seed: string; count: number } | null {
-    const match = /^genre1:([^:]+):([^:]+):(\d+)$/.exec(bakeKey);
+    const match = /^genre2:([^:]+):([^:]+):(\d+)$/.exec(bakeKey);
     if (!match) return null;
     const count = Number(match[3]);
     if (!Number.isFinite(count) || count < 1) return null;
@@ -278,6 +292,11 @@ export function parseGenreMixBakeKey(
     } catch {
         return null;
     }
+}
+
+/** Album / genre radio bakes use one still per track; plain album bakes do not. */
+export function isPerTrackCoverBakeKey(bakeKey: string): boolean {
+    return Boolean(parseMixBakeKey(bakeKey) || parseGenreMixBakeKey(bakeKey));
 }
 
 export function normalizeGenreName(genre: unknown): string {

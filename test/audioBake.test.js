@@ -12,6 +12,8 @@ const {
     escapeConcatPath,
     buildConcatList,
     buildAlbumBakeArgs,
+    buildTrackSegmentArgs,
+    usesPerTrackCovers,
     bakeAlbumMp4,
     ffmpegBinary,
     ffprobeBinary,
@@ -49,6 +51,28 @@ describe("buildAlbumBakeArgs", () => {
         assert.ok(args.includes("192k"));
         assert.ok(args.includes("+faststart"));
         assert.equal(args[args.length - 1], "/tmp/album.mp4");
+    });
+});
+
+describe("per-track mix covers", () => {
+    it("requires one image path per track", () => {
+        assert.equal(usesPerTrackCovers(["a", "b"], 2), true);
+        assert.equal(usesPerTrackCovers(["a"], 2), false);
+        assert.equal(usesPerTrackCovers(undefined, 2), false);
+    });
+
+    it("builds a fixed-size still segment for concat copy", () => {
+        const args = buildTrackSegmentArgs({
+            imagePath: "/tmp/a.jpg",
+            audioPath: "/tmp/a.wav",
+            outputPath: "/tmp/seg.mp4",
+            audioBitrate: 128000,
+        });
+        assert.ok(args.includes("/tmp/a.jpg"));
+        assert.ok(args.includes("/tmp/a.wav"));
+        assert.ok(args.some((arg) => String(arg).includes("720:720")));
+        assert.ok(args.includes("libx264"));
+        assert.ok(args.includes("128k"));
     });
 });
 
@@ -125,5 +149,95 @@ describe("bakeAlbumMp4", () => {
         const codecs = (parsed.streams || []).map((s) => `${s.codec_type}:${s.codec_name}`);
         assert.ok(codecs.includes("video:h264"));
         assert.ok(codecs.includes("audio:aac"));
+    });
+
+    it("switches stills at the track boundary when imagePaths are provided", async () => {
+        const ffmpeg = ffmpegBinary();
+        const red = path.join(dir, "red.jpg");
+        const blue = path.join(dir, "blue.jpg");
+        const a = path.join(dir, "tone-a.wav");
+        const b = path.join(dir, "tone-b.wav");
+        const out = path.join(dir, "mix.mp4");
+        const frameA = path.join(dir, "frame-a.png");
+        const frameB = path.join(dir, "frame-b.png");
+
+        await execFileAsync(ffmpeg, [
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:s=200x300:d=1",
+            "-frames:v",
+            "1",
+            red,
+        ]);
+        await execFileAsync(ffmpeg, [
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=blue:s=400x200:d=1",
+            "-frames:v",
+            "1",
+            blue,
+        ]);
+        await execFileAsync(ffmpeg, [
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=0.5",
+            a,
+        ]);
+        await execFileAsync(ffmpeg, [
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=660:duration=0.5",
+            b,
+        ]);
+
+        await bakeAlbumMp4({
+            imagePath: red,
+            imagePaths: [red, blue],
+            trackPaths: [a, b],
+            outputPath: out,
+            audioBitrate: 128000,
+            workDir: dir,
+            durationsMs: [500, 500],
+        });
+
+        await execFileAsync(ffmpeg, ["-y", "-ss", "0.1", "-i", out, "-frames:v", "1", frameA]);
+        await execFileAsync(ffmpeg, ["-y", "-ss", "0.6", "-i", out, "-frames:v", "1", frameB]);
+
+        const sample = async (file) => {
+            const probed = await execFileAsync(
+                ffmpeg,
+                [
+                    "-v",
+                    "error",
+                    "-i",
+                    file,
+                    "-vf",
+                    "scale=1:1",
+                    "-frames:v",
+                    "1",
+                    "-f",
+                    "rawvideo",
+                    "-pix_fmt",
+                    "rgb24",
+                    "pipe:1",
+                ],
+                { encoding: "buffer", maxBuffer: 1024 },
+            );
+            const buf = probed.stdout;
+            return { r: buf[0], g: buf[1], b: buf[2] };
+        };
+        const first = await sample(frameA);
+        const second = await sample(frameB);
+        assert.ok(first.r > 150 && first.b < 80, `expected red-ish first frame, got ${JSON.stringify(first)}`);
+        assert.ok(second.b > 120 && second.r < 80, `expected blue-ish second frame, got ${JSON.stringify(second)}`);
+        assert.ok(first.r - second.r > 80, "still should change between tracks");
     });
 });
