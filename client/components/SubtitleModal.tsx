@@ -12,6 +12,7 @@ import {
   SelectItem,
 } from '@heroui/react';
 import { isFanoutCinemaReady } from '../fanoutCinema';
+import { useSiteConfig } from '../SiteConfigContext';
 import { fetchUiConfig, type StreamDurationOption } from '../uiConfig';
 
 interface Subtitle {
@@ -83,7 +84,12 @@ function SubtitleModal({
   itemName,
   subtitles: subtitlesProp = [],
 }: SubtitleModalProps) {
-  const [shareMode, setShareMode] = useState<ShareMode | null>(null);
+  const site = useSiteConfig();
+  const vrchatMint = site.features.vrchatMint;
+  const playLabel = site.playTogetherLabel;
+  const [shareMode, setShareMode] = useState<ShareMode | null>(
+    vrchatMint ? null : 'watchTogether',
+  );
   const [selectedSubtitleIndex, setSelectedSubtitleIndex] = useState<number | null>(null);
   const [subtitleChosen, setSubtitleChosen] = useState(false);
   const [generatedUrl, setGeneratedUrl] = useState<string>('');
@@ -507,25 +513,32 @@ function SubtitleModal({
           ) : (
             <div className="flex min-h-0 flex-col gap-4">
               {/* 1. Destination */}
-              <RadioGroup
-                label="Where is this going?"
-                description="VRChat paste link, or a browser sync room."
-                value={shareMode ?? ''}
-                onValueChange={(v) => {
-                  if (v === 'vrchat' || v === 'watchTogether') {
-                    setShareMode(v);
-                    setGeneratedUrl('');
-                    setWatchTogether(null);
-                    setError(null);
-                    setFanoutProgress(null);
-                  }
-                }}
-                size="sm"
-                orientation="vertical"
-              >
-                <Radio value="vrchat">VRChat cinema (paste link)</Radio>
-                <Radio value="watchTogether">Watch Together (browser sync)</Radio>
-              </RadioGroup>
+              {vrchatMint ? (
+                <RadioGroup
+                  label="Where is this going?"
+                  description="VRChat paste link, or a browser sync room."
+                  value={shareMode ?? ''}
+                  onValueChange={(v) => {
+                    if (v === 'vrchat' || v === 'watchTogether') {
+                      setShareMode(v);
+                      setGeneratedUrl('');
+                      setWatchTogether(null);
+                      setError(null);
+                      setFanoutProgress(null);
+                    }
+                  }}
+                  size="sm"
+                  orientation="vertical"
+                >
+                  <Radio value="vrchat">VRChat cinema (paste link)</Radio>
+                  <Radio value="watchTogether">{playLabel} (browser sync)</Radio>
+                </RadioGroup>
+              ) : (
+                <p className="text-sm text-gray-300">
+                  Start a <span className="font-medium text-white">{playLabel}</span> browser
+                  sync room for this title.
+                </p>
+              )}
 
               {shareMode && (
                 <>
@@ -573,7 +586,7 @@ function SubtitleModal({
                     size="sm"
                     description={
                       shareMode === 'watchTogether'
-                        ? 'Burned into the Watch Together bake when the pipeline supports it.'
+                        ? `Burned into the ${playLabel} bake when the pipeline supports it.`
                         : 'Burned into the stream for the headset.'
                     }
                   >
@@ -674,7 +687,7 @@ function SubtitleModal({
                           isDisabled={!subtitleChosen}
                           onPress={() => void startWatchTogether()}
                         >
-                          Start Watch Together
+                          Start {playLabel}
                         </Button>
                       ) : (
                         <div className="space-y-2 text-xs">

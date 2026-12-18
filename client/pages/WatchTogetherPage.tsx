@@ -5,6 +5,7 @@ import Hls from 'hls.js';
 import WatchPreparePie, {
   type PreparePieModel,
 } from '../components/WatchPreparePie';
+import { useSiteConfig } from '../SiteConfigContext';
 import {
   projectPositionSec,
   shouldApplyState,
@@ -37,6 +38,7 @@ function wsUrlForSession(sessionId: string): string {
 }
 
 function WatchTogetherPage() {
+  const site = useSiteConfig();
   const { sessionId = '' } = useParams();
   const [searchParams] = useSearchParams();
   const location = useLocation();
@@ -547,7 +549,7 @@ function WatchTogetherPage() {
 
   return (
     <div className="p-4 sm:p-8 max-w-4xl mx-auto">
-      <p className="lounge-eyebrow mb-2">Watch Together</p>
+      <p className="lounge-eyebrow mb-2">{site.playTogetherLabel}</p>
       <h1 className="text-2xl sm:text-3xl font-bold mb-2">{session?.title || 'Loading…'}</h1>
       <p className="text-gray-400 mb-4 text-sm">
         {role === 'host' ? 'Host controls' : 'Guest (view only)'} ·{' '}

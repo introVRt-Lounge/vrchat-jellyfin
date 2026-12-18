@@ -7,7 +7,8 @@ import { client } from "../jellyfin";
 import { logJellyfinError } from "../jellyfin/safeLog";
 import { ProxyOptions, SubtitleMethod } from "../jellyfin/proxy/proxy";
 import { isAllowedImageType, sanitizeImageQuery } from "../jellyfin/imageUrl";
-import { buildUiConfig } from "./uiConfig";
+import { buildUiConfigForRequest } from "./uiConfig";
+import { resolveSiteProfileFromHeaders } from "./siteProfile";
 import { initAlbumRequests, initMovieRequests } from "../request";
 import { mountYoutubeRoutes } from "../youtube/youtubeRoutes";
 import { accessTokenFromRequest, decodeAccessJwtPayload } from "../request/accessIdentity";
@@ -104,14 +105,21 @@ app.get("/icon-512.png", (_req, res) => {
 });
 
 // Public announce card for Discord link previews (Access Bypass).
-app.get("/share", (_req, res) => {
+// Lounge-branded share card only on Lounge hosts — friendplay uses the SPA shell.
+app.get("/share", (req, res) => {
+    const site = resolveSiteProfileFromHeaders(req.headers);
     res.setHeader("Cache-Control", "public, max-age=300");
+    if (site.id !== "lounge") {
+        res.sendFile("index.html", { root: "dist/client" });
+        return;
+    }
     res.sendFile("share.html", { root: "dist/client" });
 });
 
 // SPA shell. Preview bots get the share card so OG tags are server-rendered without the React tree.
 app.get("/", (req, res) => {
-    if (isLinkPreviewBot(req.get("user-agent"))) {
+    const site = resolveSiteProfileFromHeaders(req.headers);
+    if (site.id === "lounge" && isLinkPreviewBot(req.get("user-agent"))) {
         res.setHeader("Cache-Control", "public, max-age=300");
         res.sendFile("share.html", { root: "dist/client" });
         return;
@@ -123,9 +131,22 @@ app.get("/healthz", (_req, res) => {
     res.json({ ok: true, jellyfinReady });
 });
 
-// Public UI config (Discord IDs, theme). No secrets — safe for the browser.
-app.get("/config", (_req, res) => {
-    res.json(buildUiConfig());
+function requireSiteFeature(
+    feature: keyof import("./siteProfile").SiteFeatures,
+): express.RequestHandler {
+    return (req, res, next) => {
+        const site = resolveSiteProfileFromHeaders(req.headers);
+        if (!site.features[feature]) {
+            res.status(404).json({ error: "Not available on this host" });
+            return;
+        }
+        next();
+    };
+}
+
+// Public UI config (brand, features, Discord IDs). No secrets — safe for the browser.
+app.get("/config", (req, res) => {
+    res.json(buildUiConfigForRequest(req));
 });
 
 const movieRequestRuntime = initMovieRequests(app);
@@ -344,7 +365,7 @@ app.get("/items/:itemId/details", requireJellyfin, async (req, res) => {
 // Mint capability stream URL (behind Cloudflare Access on the UI host).
 // Auth lifecycle: token is the capability; after its per-URL TTL there is no refresh —
 // operator must re-mint via this endpoint. See docs/capability-urls.md.
-app.post("/i/:id", requireJellyfin, async (req, res) => {
+app.post("/i/:id", requireSiteFeature("vrchatMint"), requireJellyfin, async (req, res) => {
     const itemId = req.params.id;
     const { subtitleStreamIndex, ttlHours, mediaSourceId } = req.body || {};
 
@@ -386,7 +407,7 @@ app.post("/i/:id", requireJellyfin, async (req, res) => {
  * Auth lifecycle: object lifetime is the bucket lifecycle (currently ~1 day); no refresh.
  * Poll GET /i/fanout/:jobId for status + playlistUrl.
  */
-app.post("/i/:id/fanout", requireJellyfin, async (req, res) => {
+app.post("/i/:id/fanout", requireSiteFeature("vrchatMint"), requireJellyfin, async (req, res) => {
     const ociCfg = buildOciHlsPublishConfig();
     if (!ociCfg.enabled) {
         res.status(404).json({ error: "OCI HLS fan-out is not enabled on this host." });
@@ -571,9 +592,9 @@ app.get("/library/:libraryId", sendSpaShell);
 app.get("/tvshow/:showId", sendSpaShell);
 app.get("/season/:seasonId", sendSpaShell);
 app.get("/item/:itemId", sendSpaShell);
-app.get("/listen", sendSpaShell);
-app.get("/listen/:libraryId", sendSpaShell);
-app.get("/album/:albumId", sendSpaShell);
+app.get("/listen", requireSiteFeature("listen"), sendSpaShell);
+app.get("/listen/:libraryId", requireSiteFeature("listen"), sendSpaShell);
+app.get("/album/:albumId", requireSiteFeature("listen"), sendSpaShell);
 app.get("/w/:sessionId", (req, res) => {
     res.setHeader("Referrer-Policy", "no-referrer");
     sendSpaShell(req, res);

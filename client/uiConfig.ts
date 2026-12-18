@@ -2,6 +2,16 @@
 
 export type UiTheme = 'default' | 'lounge';
 
+export type SiteId = 'lounge' | 'friendplay';
+
+export interface SiteFeatures {
+  vrchatMint: boolean;
+  listen: boolean;
+  playTogether: boolean;
+  discordEmbed: boolean;
+  mediaRequests: boolean;
+}
+
 export interface StreamDurationOption {
   id: string;
   label: string;
@@ -10,6 +20,13 @@ export interface StreamDurationOption {
 }
 
 export interface UiConfig {
+  siteId: SiteId;
+  brandName: string;
+  productName: string;
+  tagline: string;
+  playTogetherLabel: string;
+  publicOrigin: string;
+  features: SiteFeatures;
   theme: UiTheme;
   discord: {
     guildId: string;
@@ -26,7 +43,22 @@ export interface UiConfig {
   ociHlsMaxSeconds: number;
 }
 
+const DEFAULT_FEATURES: SiteFeatures = {
+  vrchatMint: true,
+  listen: true,
+  playTogether: true,
+  discordEmbed: true,
+  mediaRequests: true,
+};
+
 export const DEFAULT_UI_CONFIG: UiConfig = {
+  siteId: 'lounge',
+  brandName: 'IntroVRt Lounge',
+  productName: 'VRChat Jellyfin',
+  tagline: 'Pick a library, mint a stream URL, paste it into VRChat.',
+  playTogetherLabel: 'Watch Together',
+  publicOrigin: 'https://vrchat.introvrtlounge.com',
+  features: DEFAULT_FEATURES,
   theme: 'default',
   discord: null,
   movieRequestsEnabled: false,
@@ -48,6 +80,17 @@ export function widgetbotEmbedUrl(guildId: string, channelId: string): string {
   return `https://e.widgetbot.io/channels/${guildId}/${channelId}`;
 }
 
+function parseFeatures(raw: unknown): SiteFeatures {
+  const f = raw && typeof raw === 'object' ? (raw as Partial<SiteFeatures>) : {};
+  return {
+    vrchatMint: f.vrchatMint !== false,
+    listen: f.listen !== false,
+    playTogether: f.playTogether !== false,
+    discordEmbed: f.discordEmbed !== false,
+    mediaRequests: f.mediaRequests !== false,
+  };
+}
+
 export async function fetchUiConfig(): Promise<UiConfig> {
   try {
     const res = await fetch('/config');
@@ -57,10 +100,6 @@ export async function fetchUiConfig(): Promise<UiConfig> {
     const guildId = data.discord?.guildId?.trim() || '';
     const channelId = data.discord?.channelId?.trim() || '';
     const discord = guildId && channelId ? { guildId, channelId } : null;
-    const movieRequestsEnabled = Boolean(data.movieRequestsEnabled);
-    const albumRequestsEnabled = Boolean(data.albumRequestsEnabled);
-    const youtubePasteEnabled = data.youtubePasteEnabled !== false;
-    const youtubeAcquireEnabled = Boolean(data.youtubeAcquireEnabled);
     const streamUrlDurations = Array.isArray(data.streamUrlDurations)
       ? data.streamUrlDurations.filter(
           (d): d is StreamDurationOption =>
@@ -74,26 +113,47 @@ export async function fetchUiConfig(): Promise<UiConfig> {
       typeof data.streamUrlDefaultHours === 'number'
         ? data.streamUrlDefaultHours
         : DEFAULT_UI_CONFIG.streamUrlDefaultHours;
-    const streamUrlExtendedRoleGated = Boolean(data.streamUrlExtendedRoleGated);
-    const ociHlsFanoutEnabled = Boolean(data.ociHlsFanoutEnabled);
     const ociHlsMaxSeconds =
       typeof data.ociHlsMaxSeconds === 'number'
         ? data.ociHlsMaxSeconds
         : DEFAULT_UI_CONFIG.ociHlsMaxSeconds;
+    const siteId: SiteId = data.siteId === 'friendplay' ? 'friendplay' : 'lounge';
     return {
+      siteId,
+      brandName:
+        typeof data.brandName === 'string' && data.brandName.trim()
+          ? data.brandName
+          : DEFAULT_UI_CONFIG.brandName,
+      productName:
+        typeof data.productName === 'string' && data.productName.trim()
+          ? data.productName
+          : DEFAULT_UI_CONFIG.productName,
+      tagline:
+        typeof data.tagline === 'string' && data.tagline.trim()
+          ? data.tagline
+          : DEFAULT_UI_CONFIG.tagline,
+      playTogetherLabel:
+        typeof data.playTogetherLabel === 'string' && data.playTogetherLabel.trim()
+          ? data.playTogetherLabel
+          : DEFAULT_UI_CONFIG.playTogetherLabel,
+      publicOrigin:
+        typeof data.publicOrigin === 'string' && data.publicOrigin.trim()
+          ? data.publicOrigin.replace(/\/+$/, '')
+          : DEFAULT_UI_CONFIG.publicOrigin,
+      features: parseFeatures(data.features),
       theme,
       discord,
-      movieRequestsEnabled,
-      albumRequestsEnabled,
-      youtubePasteEnabled,
-      youtubeAcquireEnabled,
+      movieRequestsEnabled: Boolean(data.movieRequestsEnabled),
+      albumRequestsEnabled: Boolean(data.albumRequestsEnabled),
+      youtubePasteEnabled: data.youtubePasteEnabled !== false,
+      youtubeAcquireEnabled: Boolean(data.youtubeAcquireEnabled),
       streamUrlDurations:
         streamUrlDurations.length > 0
           ? streamUrlDurations
           : DEFAULT_UI_CONFIG.streamUrlDurations,
       streamUrlDefaultHours,
-      streamUrlExtendedRoleGated,
-      ociHlsFanoutEnabled,
+      streamUrlExtendedRoleGated: Boolean(data.streamUrlExtendedRoleGated),
+      ociHlsFanoutEnabled: Boolean(data.ociHlsFanoutEnabled),
       ociHlsMaxSeconds,
     };
   } catch {
