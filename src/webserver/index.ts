@@ -548,7 +548,7 @@ app.get("/listen/cart/reuse", requireJellyfin, (req, res) => {
 });
 
 /** Automatic history. Entries outlive their capability so a dead link can explain itself. */
-app.get("/listen/ledger", (req, res) => {
+app.get("/listen/ledger/recent", (req, res) => {
     const limit = Number(req.query.limit);
     res.json({
         pressings: listPressings(Number.isFinite(limit) ? Math.min(50, Math.max(1, limit)) : 20),

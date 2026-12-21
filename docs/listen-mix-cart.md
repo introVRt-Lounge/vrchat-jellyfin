@@ -115,7 +115,7 @@ Has this exact order already been pressed under this render profile? Returns
 Kill a capability before its TTL: deletes the proxy record and its baked file, and marks the
 ledger entry revoked.
 
-### `GET /listen/ledger?limit=20`
+### `GET /listen/ledger/recent?limit=20`
 
 Automatic history, newest first. See the ledger section below.
 

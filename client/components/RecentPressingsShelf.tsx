@@ -59,7 +59,7 @@ function RecentPressingsShelf() {
   const [copied, setCopied] = useState('');
 
   const load = useCallback(() => {
-    fetch('/listen/ledger?limit=8')
+    fetch('/listen/ledger/recent?limit=8')
       .then((response) => (response.ok ? response.json() : { pressings: [] }))
       .then((data: { pressings?: Pressing[] }) => {
         setPressings(Array.isArray(data.pressings) ? data.pressings : []);
