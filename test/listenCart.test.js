@@ -292,7 +292,7 @@ describe("mix cart UI", () => {
 
     it("shows count and total duration, and drags to reorder", () => {
         assert.match(panel, /mix-cart-summary/);
-        assert.match(panel, /formatRuntime\(cart\.totalTicks\)/);
+        assert.match(panel, /formatSpanMs\(cart\.totalMs\)/);
         assert.match(panel, /draggable/);
         assert.match(panel, /onDragStart/);
         assert.match(panel, /onDrop/);
@@ -302,7 +302,8 @@ describe("mix cart UI", () => {
 
     it("bakes the cart order as one capability URL", () => {
         assert.match(panel, /streamPath="\/listen\/cart\/stream"/);
-        assert.match(panel, /bakeBody=\{\{ trackIds: cart\.tracks\.map\(\(track\) => track\.itemId\) \}\}/);
+        assert.match(panel, /bakeBody=\{\{ trackIds: ids \}\}/);
+        assert.match(panel, /const ids = cart\.tracks\.map\(\(track\) => track\.itemId\)/);
         assert.match(read("client/components/AlbumMintModal.tsx"), /\.\.\.bakeBody/);
     });
 
@@ -316,7 +317,7 @@ describe("mix cart UI", () => {
     it("carries a cart in a link instead of a server-side cart store", () => {
         assert.match(context, /cartIdsFromSearch/);
         assert.match(context, /\/listen\/cart\/tracks\?ids=/);
-        assert.match(panel, /Copy cart link/);
+        assert.match(panel, /Copy draft link/);
         assert.match(read("client/components/MixCartPastePanel.tsx"), /\/listen\/cart\/resolve/);
     });
 });

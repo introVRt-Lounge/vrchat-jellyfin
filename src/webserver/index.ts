@@ -41,7 +41,7 @@ import {
     loadAudioJobs,
     startAudioJob,
 } from "../audio/audioJobs";
-import { runAlbumBakeJob, audioBakeDir } from "../audio/albumStream";
+import { runAlbumBakeJob, audioBakeDir, deleteBakedFile } from "../audio/albumStream";
 import {
     genreMixBakeKey,
     mixBakeKey,
@@ -58,7 +58,7 @@ import {
 import { buildAlbumListenMix, buildGenreListenMix } from "../audio/listenMixBuild";
 import { bakedAudioFilePath, isBakedAudioProxy, isSafeBakedPath } from "../audio/bakedStream";
 import { parseAlbumListQuery } from "../jellyfin/albumListQuery";
-import { findReusableBake } from "../audio/bakeReuse";
+import { composeBakeKey, findReusableBake } from "../audio/bakeReuse";
 import { visualBakerConfigured, wantVisualBake, withVisualBakeKey } from "../audio/visualBake";
 import {
     crossfadeSecondsFromRequest,
@@ -368,12 +368,7 @@ function reuseOrStartBake(
         res.status(503).json({ error: "Visualization baker is not configured" });
         return;
     }
-    // Beatmatching only has somewhere to land if the tracks overlap.
-    const overlapSeconds = beatmatch && !crossfadeSeconds ? defaultCrossfadeSeconds() : crossfadeSeconds;
-    bakeKey = withVisualBakeKey(
-        withBeatmatchBakeKey(withCrossfadeBakeKey(bakeKey, overlapSeconds), beatmatch && overlapSeconds > 0),
-        visualize,
-    );
+    bakeKey = composeBakeKey(bakeKey, { visualize, crossfadeSeconds, beatmatch });
     const reused = findReusableBake(ProxyManager.getProxies(), bakeKey);
     if (reused) {
         res.json({
@@ -508,6 +503,56 @@ app.get("/listen/cart/tracks", requireJellyfin, async (req, res) => {
         logJellyfinError("Error loading mix cart tracks:", error);
         res.status(500).json({ error: "Failed to load these tracks" });
     }
+});
+
+/**
+ * "Already pressed?" - answered before the review screen, so a cart whose exact
+ * order and render profile already exists offers that link instead of implying
+ * a fresh encode is coming.
+ */
+app.get("/listen/cart/reuse", requireJellyfin, (req, res) => {
+    const raw = typeof req.query.ids === "string" ? req.query.ids : "";
+    const trackIds = normalizeCartTrackIds(raw.split(","));
+    if (!trackIds.length) {
+        res.status(400).json({ error: "Track ids required" });
+        return;
+    }
+    const bakeKey = composeBakeKey(cartBakeKey(trackIds), {
+        visualize: wantVisualBake(req.query.visualize),
+        crossfadeSeconds: crossfadeSecondsFromRequest(req.query.crossfade),
+        beatmatch: wantBeatmatch(req.query.beatmatch),
+    });
+    const reused = findReusableBake(ProxyManager.getProxies(), bakeKey);
+    if (!reused) {
+        res.json({ reused: false });
+        return;
+    }
+    res.json({
+        reused: true,
+        proxyId: reused.id,
+        pressedAt: reused.createdAt.toISOString(),
+        expiresAt: reused.expiresAt(ProxyManager.PROXY_TIMEOUT).toISOString(),
+    });
+});
+
+/**
+ * Kill a capability early. Deliberately outside `/v/*`: that prefix is
+ * Cloudflare Access bypass so VRChat can fetch it, which would make a revoke
+ * there callable by anyone holding the link.
+ */
+app.post("/streams/:id/revoke", (req, res) => {
+    const proxy = ProxyManager.getProxy(req.params.id);
+    if (!proxy) {
+        res.status(404).json({ error: "This link has already gone" });
+        return;
+    }
+    const filePath = bakedAudioFilePath(proxy);
+    ProxyManager.deleteProxy(req.params.id);
+    if (filePath && isSafeBakedPath(filePath, audioBakeDir())) {
+        void deleteBakedFile(filePath);
+    }
+    console.log(`Listen capability revoked id=${req.params.id}`);
+    res.json({ revoked: true });
 });
 
 // Hand-picked mix cart: the posted order is the bake order.
