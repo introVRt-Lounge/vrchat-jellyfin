@@ -59,6 +59,13 @@ import { buildAlbumListenMix, buildGenreListenMix } from "../audio/listenMixBuil
 import { bakedAudioFilePath, isBakedAudioProxy, isSafeBakedPath } from "../audio/bakedStream";
 import { parseAlbumListQuery } from "../jellyfin/albumListQuery";
 import { composeBakeKey, findReusableBake } from "../audio/bakeReuse";
+import {
+    findPressingByKey,
+    listPressings,
+    loadLedger,
+    markRevoked,
+    recordPressing,
+} from "../audio/listenLedger";
 import { visualBakerConfigured, wantVisualBake, withVisualBakeKey } from "../audio/visualBake";
 import {
     crossfadeSecondsFromRequest,
@@ -527,11 +534,24 @@ app.get("/listen/cart/reuse", requireJellyfin, (req, res) => {
         res.json({ reused: false });
         return;
     }
+    // Liveness comes from the capability record either way, so the banner and
+    // the ledger cannot disagree; the ledger only adds what it remembers.
+    const remembered = findPressingByKey(bakeKey);
     res.json({
         reused: true,
         proxyId: reused.id,
         pressedAt: reused.createdAt.toISOString(),
         expiresAt: reused.expiresAt(ProxyManager.PROXY_TIMEOUT).toISOString(),
+        label: remembered?.label ?? null,
+        skipped: remembered?.skipped ?? [],
+    });
+});
+
+/** Automatic history. Entries outlive their capability so a dead link can explain itself. */
+app.get("/listen/ledger", (req, res) => {
+    const limit = Number(req.query.limit);
+    res.json({
+        pressings: listPressings(Number.isFinite(limit) ? Math.min(50, Math.max(1, limit)) : 20),
     });
 });
 
@@ -551,6 +571,7 @@ app.post("/streams/:id/revoke", (req, res) => {
     if (filePath && isSafeBakedPath(filePath, audioBakeDir())) {
         void deleteBakedFile(filePath);
     }
+    void markRevoked(req.params.id);
     console.log(`Listen capability revoked id=${req.params.id}`);
     res.json({ revoked: true });
 });
@@ -949,7 +970,9 @@ const audioJobStorePath = path.join(
 configureAudioJobs({
     storePath: audioJobStorePath,
     runner: runAlbumBakeJob,
+    recorder: recordPressing,
 });
+void loadLedger();
 void loadAudioJobs();
 
 console.log("Starting VRChat Jellyfin server...");
