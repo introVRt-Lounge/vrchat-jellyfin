@@ -52,10 +52,13 @@ export interface AudioJobRecord {
 }
 
 type AudioRunner = (job: AudioJobRecord) => Promise<AudioJobResult>;
+/** Injected so the job store stays free of ledger imports (and testable). */
+type AudioJobRecorder = (job: AudioJobRecord) => Promise<unknown>;
 
 const jobs = new Map<string, AudioJobRecord>();
 let storePath: string | null = null;
 let runner: AudioRunner | null = null;
+let recorder: AudioJobRecorder | null = null;
 
 function stamp(): string {
     const d = new Date();
@@ -80,15 +83,18 @@ async function persist(): Promise<void> {
 export function configureAudioJobs(opts: {
     storePath?: string;
     runner: AudioRunner;
+    recorder?: AudioJobRecorder;
 }): void {
     storePath = opts.storePath || null;
     runner = opts.runner;
+    recorder = opts.recorder || null;
 }
 
 export function resetAudioJobsForTests(): void {
     jobs.clear();
     storePath = null;
     runner = null;
+    recorder = null;
 }
 
 export async function loadAudioJobs(): Promise<void> {
@@ -201,6 +207,7 @@ export function startAudioJob(jobId: string): void {
                 },
             });
             console.log(`Album bake ready job=${jobId} proxy=${result.proxyId}`);
+            await recordFinishedJob(jobId);
         } catch (err) {
             const message = err instanceof Error ? err.message : "Album bake failed";
             console.error(`Album bake failed job=${jobId}:`, err);
@@ -213,8 +220,24 @@ export function startAudioJob(jobId: string): void {
                     label: message,
                 },
             });
+            await recordFinishedJob(jobId);
         }
     })();
+}
+
+/**
+ * History is recorded here rather than at the route, so every bake path -
+ * album, track, radio, genre, mix cart - lands in the ledger without each
+ * caller remembering to.
+ */
+async function recordFinishedJob(jobId: string): Promise<void> {
+    const finished = jobs.get(jobId);
+    if (!finished || !recorder) return;
+    try {
+        await recorder(finished);
+    } catch (err) {
+        console.warn(`Listen ledger record failed job=${jobId}:`, err);
+    }
 }
 
 export async function updateAudioJobProgress(

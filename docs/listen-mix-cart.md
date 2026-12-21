@@ -112,7 +112,12 @@ Has this exact order already been pressed under this render profile? Returns
 
 ### `POST /streams/:id/revoke`
 
-Kill a capability before its TTL: deletes the proxy record and its baked file.
+Kill a capability before its TTL: deletes the proxy record and its baked file, and marks the
+ledger entry revoked.
+
+### `GET /listen/ledger?limit=20`
+
+Automatic history, newest first. See the ledger section below.
 
 ### `POST /listen/cart/stream`
 
@@ -136,12 +141,43 @@ POST /listen/cart/stream    → jobId
 GET  /albums/jobs/:jobId    → proxyId → https://host/v/<proxyId>
 ```
 
+## The bake ledger
+
+Every bake is recorded automatically — album, track, radio, genre, and mix cart alike —
+because recording happens in the job lifecycle rather than at each route. Nothing asks the
+user to save anything.
+
+**An entry records the manifest, not just the request.** A bake key names the order that was
+*asked for*; silent tracks are dropped during the encode, so an entry stores `requested`,
+`pressed`, and `skipped` separately. Without that split the history would lie about itself.
+
+**Entries outlive their capability.** When a link expires or is killed, the row stays and
+explains itself (`live` / `expired` / `revoked` / `failed`) instead of leaving a bare 404, and
+offers to press the same order again. Status is derived at read time from `expiresAt`, so a
+stored row never goes stale.
+
+The **Recent pressings** shelf on the Listen library page shows what a pressing was, how many
+tracks actually made it, when it was pressed, how much life the link has left, and whether it
+carried visuals or crossfades — with copy, kill, and *Edit this order* (which refills the cart,
+since the entry already holds the running order).
+
+Reuse and the ledger cannot disagree: liveness comes from the capability record in both cases,
+and the ledger only adds what it remembers on top.
+
+| Setting | Default |
+|---------|---------|
+| `LISTEN_LEDGER_PATH` | `listen-ledger.json` beside `PROXY_STORE_PATH` |
+| Retained entries | 200 (`LEDGER_MAX_ENTRIES`) |
+
+Naming a set (#147) becomes a label on a ledger entry rather than a separate store.
+
 ## Where the code is
 
 | Concern | File |
 |---------|------|
 | Bake key, id/query normalising, tracklist parsing + matching | `src/audio/listenCart.ts` |
 | Cue times, runtime totals, runtime cap | `src/audio/listenCue.ts` |
+| Bake history | `src/audio/listenLedger.ts`, `client/components/RecentPressingsShelf.tsx` |
 | Render profile in the bake key (one helper for bake + reuse) | `src/audio/bakeReuse.ts` (`composeBakeKey`) |
 | Tracklist → tracks against the library (search injected) | `src/audio/listenCartResolve.ts` |
 | Cart key → tracks at bake time | `src/audio/albumStream.ts` (`resolveBakeSource`) |
