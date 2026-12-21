@@ -60,6 +60,7 @@ import { bakedAudioFilePath, isBakedAudioProxy, isSafeBakedPath } from "../audio
 import { parseAlbumListQuery } from "../jellyfin/albumListQuery";
 import { findReusableBake } from "../audio/bakeReuse";
 import { visualBakerConfigured, wantVisualBake, withVisualBakeKey } from "../audio/visualBake";
+import { crossfadeSecondsFromRequest, withCrossfadeBakeKey } from "../audio/crossfade";
 import { existsSync } from "fs";
 import WatchTogetherManager from "../watchTogether/sessionManager";
 import WatchTogetherStore from "../watchTogether/sessionStore";
@@ -306,6 +307,7 @@ app.post("/music/:libraryId/genres/:genre/mix", requireJellyfin, async (req, res
         ttlMs,
         "Genre Mix",
         wantVisualBake(req.body?.visualize),
+        crossfadeSecondsFromRequest(req.body?.crossfade),
     );
 });
 
@@ -353,12 +355,13 @@ function reuseOrStartBake(
     ttlMs: number,
     label: string,
     visualize = false,
+    crossfadeSeconds = 0,
 ) {
     if (visualize && !visualBakerConfigured()) {
         res.status(503).json({ error: "Visualization baker is not configured" });
         return;
     }
-    bakeKey = withVisualBakeKey(bakeKey, visualize);
+    bakeKey = withVisualBakeKey(withCrossfadeBakeKey(bakeKey, crossfadeSeconds), visualize);
     const reused = findReusableBake(ProxyManager.getProxies(), bakeKey);
     if (reused) {
         res.json({
@@ -393,7 +396,14 @@ app.post("/albums/:albumId/stream", requireJellyfin, async (req, res) => {
         return;
     }
 
-    reuseOrStartBake(res, albumId, ttlMs, "Album", wantVisualBake(req.body?.visualize));
+    reuseOrStartBake(
+        res,
+        albumId,
+        ttlMs,
+        "Album",
+        wantVisualBake(req.body?.visualize),
+        crossfadeSecondsFromRequest(req.body?.crossfade),
+    );
 });
 
 function mixRequestSeed(value: unknown): string {
@@ -435,6 +445,7 @@ app.post("/albums/:albumId/mix", requireJellyfin, async (req, res) => {
         ttlMs,
         "Instant Mix",
         wantVisualBake(req.body?.visualize),
+        crossfadeSecondsFromRequest(req.body?.crossfade),
     );
 });
 
@@ -500,6 +511,7 @@ app.post("/listen/cart/stream", requireJellyfin, async (req, res) => {
         ttlMs,
         "Mix Cart",
         wantVisualBake(req.body?.visualize),
+        crossfadeSecondsFromRequest(req.body?.crossfade),
     );
 });
 

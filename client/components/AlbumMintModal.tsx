@@ -92,6 +92,7 @@ function AlbumMintModal({
   const [mixMax, setMixMax] = useState(100);
   const [extending, setExtending] = useState(false);
   const [visualize, setVisualize] = useState(false);
+  const [crossfade, setCrossfade] = useState(false);
 
   const loadMix = async (seed: string, count: number, cancelled: () => boolean) => {
     if (!previewPath) return;
@@ -127,6 +128,7 @@ function AlbumMintModal({
     setMixCanExtend(false);
     setMixCount(20);
     setVisualize(false);
+    setCrossfade(false);
     let cancelled = false;
     fetchUiConfig().then((cfg) => {
       if (cancelled) return;
@@ -169,8 +171,8 @@ function AlbumMintModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(
           previewPath
-            ? { ttlHours, seed: mixSeed, count: mixCount, visualize, ...bakeBody }
-            : { ttlHours, visualize, ...bakeBody },
+            ? { ttlHours, seed: mixSeed, count: mixCount, visualize, crossfade, ...bakeBody }
+            : { ttlHours, visualize, crossfade, ...bakeBody },
         ),
       });
       let data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
@@ -300,6 +302,16 @@ function AlbumMintModal({
           >
             Add visualizations to this bake
           </Checkbox>
+          {(mixTracks.length || trackCount) > 1 && (
+            <Checkbox
+              isSelected={crossfade}
+              onValueChange={setCrossfade}
+              size="sm"
+              classNames={{ label: 'text-sm text-gray-200' }}
+            >
+              DJ join: crossfade tracks into one continuous set
+            </Checkbox>
+          )}
           <Select
             label="URL lifetime"
             selectedKeys={new Set([String(ttlHours)])}

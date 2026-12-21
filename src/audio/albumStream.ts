@@ -13,11 +13,20 @@ import { withJellyfinAuthRetry } from "../jellyfin/authRetry";
 import ProxyManager from "../jellyfin/proxy/proxyManager";
 import {
     bakeAlbumMp4,
+    bakeStillsOverAudioMp4,
     normalizeTrackAudio,
     probeTrackDurationMs,
+    probeTrackLoudness,
     probeTrackSilence,
     writeFallbackCover,
 } from "./albumBake";
+import {
+    crossfadeTrackWavs,
+    planDjMix,
+    stripCrossfadeBakeKey,
+    targetLufs,
+    type DjTrackAnalysis,
+} from "./crossfade";
 import {
     setAudioJobTracks,
     updateAudioJobProgress,
@@ -25,7 +34,7 @@ import {
     type AudioJobResult,
     type AudioJobTrack,
 } from "./audioJobs";
-import { joinProgressTracks, preparePercent } from "./ffmpegProgress";
+import { joinProgressTracks, preparePercent, stagePercent, trackAtTime } from "./ffmpegProgress";
 import {
     isMostlySilent,
     isPerTrackCoverBakeKey,
@@ -49,6 +58,10 @@ export function audioBakeDir(): string {
     const store = process.env.PROXY_STORE_PATH || "./data/proxies.json";
     return path.join(path.dirname(store), "audio-bakes");
 }
+
+/** The join phase owns 50-99 of the job bar; the crossfade render takes the first slice. */
+const CROSSFADE_PERCENT_FLOOR = 50;
+const CROSSFADE_PERCENT_CEILING = 72;
 
 export function audioBitrate(): number {
     const n = parseInt(process.env.AUDIO_BITRATE || "192000", 10);
@@ -144,7 +157,8 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
     if (visual.visualize && !visualBakerConfigured()) {
         throw new Error("Visualization baker is not configured");
     }
-    const source = await resolveBakeSource(visual.bakeKey);
+    const fade = stripCrossfadeBakeKey(visual.bakeKey);
+    const source = await resolveBakeSource(fade.bakeKey);
     const stages: Array<Pick<AudioJobTrack, "stage" | "percent">> = source.tracks.map(() => ({
         stage: "waiting",
         percent: 0,
@@ -164,7 +178,7 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
 
     try {
         const coverPath = path.join(workDir, "cover.jpg");
-        const perTrackCovers = !visual.visualize && isPerTrackCoverBakeKey(visual.bakeKey);
+        const perTrackCovers = !visual.visualize && isPerTrackCoverBakeKey(fade.bakeKey);
         const tryFetchCover = async (itemId: string, dest: string): Promise<boolean> => {
             const image = await client.getItemImage(itemId, "Primary", {
                 maxWidth: 720,
@@ -196,6 +210,7 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
         const imagePaths: string[] = [];
         const coverCache = new Map<string, string>();
         const durationsMs: number[] = [];
+        const analysis: DjTrackAnalysis[] = [];
         const total = source.tracks.length;
         for (let i = 0; i < total; i++) {
             const track = source.tracks[i];
@@ -272,6 +287,14 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
             keptSourceIndexes.push(i);
             trackPaths.push(dest);
             durationsMs.push(durationMs);
+            const loudness = fade.crossfadeMs > 0 ? await probeTrackLoudness(dest) : null;
+            analysis.push({
+                durationMs,
+                headSilenceMs: Math.round(silence.headSilenceSec * 1000),
+                tailSilenceMs: Math.round(silence.tailSilenceSec * 1000),
+                integratedLufs: loudness?.integratedLufs ?? null,
+                truePeakDb: loudness?.truePeakDb ?? null,
+            });
             await updateAudioJobProgress(
                 job.jobId,
                 {
@@ -291,17 +314,93 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
         );
 
         const outputPath = path.join(bakeRoot, `${job.jobId}.mp4`);
+        const plan =
+            fade.crossfadeMs > 0 && trackPaths.length > 1
+                ? planDjMix({
+                      tracks: analysis,
+                      requestedOverlapMs: fade.crossfadeMs,
+                      target: targetLufs(),
+                  })
+                : null;
+        /** Crossfaded sets compress the timeline, so screen time per track shrinks. */
+        const timelineMs = plan ? plan.stillDurationsMs : durationsMs;
+
+        let lastJoinUpdate = 0;
+        let joinWrite = Promise.resolve();
+        const reportJoin = (
+            info: { percent: number; trackIndex: number; trackPercent: number },
+            verb: string,
+        ) => {
+            const now = Date.now();
+            if (now - lastJoinUpdate < 400 && info.percent < 99) return;
+            lastJoinUpdate = now;
+            const current = kept[info.trackIndex];
+            const sourceIndex = keptSourceIndexes[info.trackIndex] ?? info.trackIndex;
+            joinWrite = joinWrite
+                .then(() =>
+                    updateAudioJobProgress(
+                        job.jobId,
+                        {
+                            phase: "join",
+                            percent: info.percent,
+                            label: `${verb} track ${sourceIndex + 1} of ${source.tracks.length}: ${current?.name || "Untitled"} · ${info.trackPercent}%`,
+                            current: sourceIndex + 1,
+                            total: source.tracks.length,
+                        },
+                        joinProgressTracks(source.tracks, keptSourceIndexes, info),
+                    ),
+                )
+                .then(() => undefined);
+        };
+
+        let mixedAudioPath: string | null = null;
+        if (plan) {
+            await updateAudioJobProgress(job.jobId, {
+                phase: "join",
+                percent: CROSSFADE_PERCENT_FLOOR,
+                label: `Crossfading ${kept.length} tracks into one set`,
+                current: kept.length,
+                total: source.tracks.length,
+            });
+            mixedAudioPath = path.join(workDir, "dj-mix.wav");
+            await crossfadeTrackWavs({
+                trackPaths,
+                plan,
+                outputPath: mixedAudioPath,
+                onProgress: ({ outTimeMs }) => {
+                    const at = trackAtTime(timelineMs, outTimeMs);
+                    reportJoin(
+                        {
+                            percent: stagePercent(
+                                outTimeMs,
+                                plan.totalMs,
+                                CROSSFADE_PERCENT_FLOOR,
+                                CROSSFADE_PERCENT_CEILING,
+                            ),
+                            trackIndex: at.index,
+                            trackPercent: at.trackPercent,
+                        },
+                        "Crossfading",
+                    );
+                },
+            });
+            await joinWrite;
+            // The mixed WAV replaces the per-track WAVs; a 100 track set would
+            // otherwise hold both copies on disk at once.
+            await Promise.all(trackPaths.map((trackPath) => unlink(trackPath).catch(() => undefined)));
+        }
+
         if (visual.visualize) {
             await updateAudioJobProgress(job.jobId, {
                 phase: "join",
-                percent: 70,
+                percent: plan ? CROSSFADE_PERCENT_CEILING : 70,
                 label: "Joining audio for MilkDrop visuals",
                 current: kept.length,
                 total: source.tracks.length,
             });
-            const joinedWav = path.join(workDir, "visual-mix.wav");
+            const joinedWav = mixedAudioPath || path.join(workDir, "visual-mix.wav");
             const playlistPath = path.join(workDir, "visual-playlist.txt");
-            await concatTrackWavs(trackPaths, joinedWav, workDir);
+            if (!mixedAudioPath) await concatTrackWavs(trackPaths, joinedWav, workDir);
             await writeFile(
                 playlistPath,
                 buildLumibakePlaylist(
@@ -311,7 +410,7 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
                         album: null,
                         art: imagePaths[i] ? path.basename(imagePaths[i]) : null,
                     })),
-                    durationsMs,
+                    timelineMs,
                 ),
                 "utf8",
             );
@@ -338,37 +437,31 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
                 expiresAt: proxy.expiresAt(ProxyManager.PROXY_TIMEOUT).toISOString(),
             };
         }
-        let lastJoinUpdate = 0;
-        let joinWrite = Promise.resolve();
-        await bakeAlbumMp4({
-            imagePath: coverPath,
-            imagePaths: perTrackCovers ? imagePaths : undefined,
-            trackPaths,
-            outputPath,
-            audioBitrate: audioBitrate(),
-            workDir,
-            durationsMs,
-            onProgress: (info) => {
-                const now = Date.now();
-                if (now - lastJoinUpdate < 400 && info.percent < 99) return;
-                lastJoinUpdate = now;
-                const current = kept[info.trackIndex];
-                const sourceIndex = keptSourceIndexes[info.trackIndex] ?? info.trackIndex;
-                joinWrite = joinWrite.then(() =>
-                    updateAudioJobProgress(
-                        job.jobId,
-                        {
-                            phase: "join",
-                            percent: info.percent,
-                            label: `Joining track ${sourceIndex + 1} of ${source.tracks.length}: ${current?.name || "Untitled"} · ${info.trackPercent}%`,
-                            current: sourceIndex + 1,
-                            total: source.tracks.length,
-                        },
-                        joinProgressTracks(source.tracks, keptSourceIndexes, info),
-                    ),
-                ).then(() => undefined);
-            },
-        });
+        if (plan && mixedAudioPath) {
+            await bakeStillsOverAudioMp4({
+                imagePath: coverPath,
+                imagePaths: perTrackCovers ? imagePaths : undefined,
+                audioPath: mixedAudioPath,
+                stillDurationsMs: timelineMs,
+                outputPath,
+                audioBitrate: audioBitrate(),
+                workDir,
+                percentFrom: CROSSFADE_PERCENT_CEILING,
+                percentTo: 99,
+                onProgress: (info) => reportJoin(info, "Baking"),
+            });
+        } else {
+            await bakeAlbumMp4({
+                imagePath: coverPath,
+                imagePaths: perTrackCovers ? imagePaths : undefined,
+                trackPaths,
+                outputPath,
+                audioBitrate: audioBitrate(),
+                workDir,
+                durationsMs,
+                onProgress: (info) => reportJoin(info, "Joining"),
+            });
+        }
         await joinWrite;
 
         const proxy = ProxyManager.createProxy(

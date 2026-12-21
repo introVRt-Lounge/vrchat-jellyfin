@@ -9,7 +9,7 @@ import path from "path";
 import { promisify } from "util";
 import ffmpegPath from "ffmpeg-static";
 import ffprobe from "ffprobe-static";
-import { encodePercent, parseFfmpegProgressLine, trackAtTime } from "./ffmpegProgress";
+import { encodePercent, parseFfmpegProgressLine, stagePercent, trackAtTime } from "./ffmpegProgress";
 
 const execFileAsync = promisify(execFile);
 
@@ -157,10 +157,81 @@ export async function normalizeTrackAudio(inputPath: string, outputPath: string)
     ]);
 }
 
-export async function probeTrackSilence(filePath: string): Promise<{
+export type TrackSilence = {
     durationSec: number;
     silenceSec: number;
-}> {
+    /** Dead air before the first audible sample - the DJ cue-in point. */
+    headSilenceSec: number;
+    /** Dead air after the last audible sample - the DJ cue-out point. */
+    tailSilenceSec: number;
+};
+
+export type TrackLoudness = {
+    /** EBU R128 integrated loudness, or null when ffmpeg could not measure it. */
+    integratedLufs: number | null;
+    truePeakDb: number | null;
+};
+
+/** silencedetect reports gaps at or above this length; short enough to find cue points. */
+const SILENCE_WINDOW_SEC = 0.3;
+/** A gap this close to either edge counts as head or tail dead air. */
+const EDGE_TOLERANCE_SEC = 0.05;
+
+/** Pull integrated loudness and true peak out of an `ebur128` summary block. */
+export function parseEbur128Summary(log: string): TrackLoudness {
+    const read = (pattern: RegExp): number | null => {
+        const matches = [...log.matchAll(pattern)];
+        const last = matches[matches.length - 1];
+        if (!last) return null;
+        const value = Number(last[1]);
+        return Number.isFinite(value) ? value : null;
+    };
+    return {
+        integratedLufs: read(/^\s*I:\s*(-?[0-9.]+)\s*LUFS/gm),
+        truePeakDb: read(/^\s*Peak:\s*(-?[0-9.]+)\s*dBFS/gm),
+    };
+}
+
+export function parseSilenceLog(
+    log: string,
+    durationSec: number,
+): Pick<TrackSilence, "silenceSec" | "headSilenceSec" | "tailSilenceSec"> {
+    let silenceSec = 0;
+    let headSilenceSec = 0;
+    let tailSilenceSec = 0;
+    let openStart: number | null = null;
+    for (const match of log.matchAll(/silence_(start|end):\s*(-?[0-9.]+)/g)) {
+        const value = Number(match[2]);
+        if (!Number.isFinite(value)) continue;
+        if (match[1] === "start") {
+            openStart = value;
+            continue;
+        }
+        if (openStart == null) continue;
+        if (openStart <= EDGE_TOLERANCE_SEC) headSilenceSec = Math.max(0, value);
+        if (durationSec > 0 && value >= durationSec - EDGE_TOLERANCE_SEC) {
+            tailSilenceSec = Math.max(0, durationSec - openStart);
+        }
+        openStart = null;
+    }
+    // A file that fades out into silence leaves the last region unterminated.
+    if (openStart != null && durationSec > 0) {
+        tailSilenceSec = Math.max(tailSilenceSec, durationSec - openStart);
+    }
+    for (const match of log.matchAll(/silence_duration:\s*([0-9.]+)/g)) {
+        silenceSec += Number(match[1]);
+    }
+    if (openStart != null && durationSec > 0) {
+        silenceSec += Math.max(0, durationSec - openStart);
+    }
+    // Head and tail cannot overlap; a track that is all silence is caught upstream.
+    if (durationSec > 0 && headSilenceSec + tailSilenceSec > durationSec) {
+        tailSilenceSec = Math.max(0, durationSec - headSilenceSec);
+    }
+    return { silenceSec, headSilenceSec, tailSilenceSec };
+}
+
+export async function probeTrackSilence(filePath: string): Promise<TrackSilence> {
     let durationSec = 0;
     try {
         const probed = await execFileAsync(ffprobeBinary(), [
@@ -176,28 +247,62 @@ export async function probeTrackSilence(filePath: string): Promise<{
     } catch {
         durationSec = 0;
     }
-    let silenceSec = 0;
+    if (!Number.isFinite(durationSec)) durationSec = 0;
+    let log = "";
     try {
         const detected = await execFileAsync(
             ffmpegBinary(),
-            ["-hide_banner", "-i", filePath, "-af", "silencedetect=noise=-60dB:d=2", "-f", "null", "-"],
-            { maxBuffer: 4 * 1024 * 1024 },
+            [
+                "-hide_banner",
+                "-i",
+                filePath,
+                "-af",
+                `silencedetect=noise=-60dB:d=${SILENCE_WINDOW_SEC}`,
+                "-f",
+                "null",
+                "-",
+            ],
+            { maxBuffer: 8 * 1024 * 1024 },
         );
-        const log = `${detected.stderr || ""}${detected.stdout || ""}`;
-        for (const match of log.matchAll(/silence_duration:\s*([0-9.]+)/g)) {
-            silenceSec += Number(match[1]);
-        }
+        log = `${detected.stderr || ""}${detected.stdout || ""}`;
     } catch (err) {
         const detail = err && typeof err === "object" && "stderr" in err ? String((err as { stderr?: string }).stderr || "") : "";
-        for (const match of detail.matchAll(/silence_duration:\s*([0-9.]+)/g)) {
-            silenceSec += Number(match[1]);
-        }
         if (!detail) throw err;
+        log = detail;
     }
     return {
-        durationSec: Number.isFinite(durationSec) ? durationSec : 0,
-        silenceSec,
+        durationSec,
+        ...parseSilenceLog(log, durationSec),
     };
+}
+
+/**
+ * R128 loudness for DJ auto gain. `ebur128` is roughly five times faster than a
+ * `loudnorm` analysis pass; a failed measurement leaves the track at unity gain
+ * rather than failing the bake.
+ */
+export async function probeTrackLoudness(filePath: string): Promise<TrackLoudness> {
+    try {
+        const probed = await execFileAsync(
+            ffmpegBinary(),
+            [
+                "-hide_banner",
+                "-nostats",
+                "-i",
+                filePath,
+                "-af",
+                "ebur128=peak=true:framelog=quiet",
+                "-f",
+                "null",
+                "-",
+            ],
+            { maxBuffer: 8 * 1024 * 1024 },
+        );
+        return parseEbur128Summary(`${probed.stderr || ""}${probed.stdout || ""}`);
+    } catch (err) {
+        const detail = err && typeof err === "object" && "stderr" in err ? String((err as { stderr?: string }).stderr || "") : "";
+        return parseEbur128Summary(detail);
+    }
 }
 
 export async function probeTrackDurationMs(filePath: string): Promise<number> {
@@ -237,6 +342,9 @@ function runFfmpegWithProgress(
         trackCount: number;
         onProgress?: BakeProgressFn;
         failLabel: string;
+        /** Clamp this pass to one slice of the job bar (multi-pass bakes). */
+        percentFrom?: number;
+        percentTo?: number;
     },
 ): Promise<void> {
     const trackOffsetMs = opts.trackOffsetMs || 0;
@@ -252,7 +360,10 @@ function runFfmpegWithProgress(
                 const tick = parseFfmpegProgressLine(line);
                 if (!tick || tick.outTimeMs == null) continue;
                 const absoluteOut = trackOffsetMs + tick.outTimeMs;
-                const percent = encodePercent(absoluteOut, opts.durationMs);
+                const percent =
+                    opts.percentFrom != null && opts.percentTo != null
+                        ? stagePercent(absoluteOut, opts.durationMs, opts.percentFrom, opts.percentTo)
+                        : encodePercent(absoluteOut, opts.durationMs);
                 const at = trackAtTime(opts.durationsMs, absoluteOut);
                 opts.onProgress?.({
                     percent,
@@ -380,6 +491,212 @@ export async function bakeAlbumMp4(opts: {
         trackPercent: 100,
         label: "Finishing MP4",
     });
+}
+
+/** One still over a pre-mixed audio file (crossfaded sets keep one cover). */
+export function buildStillAudioBakeArgs(opts: {
+    imagePath: string;
+    audioPath: string;
+    outputPath: string;
+    audioBitrate: number;
+}): string[] {
+    return [
+        "-y",
+        "-loop",
+        "1",
+        "-framerate",
+        "1",
+        "-i",
+        opts.imagePath,
+        "-i",
+        opts.audioPath,
+        ...STILL_VIDEO_ARGS,
+        "-c:a",
+        "aac",
+        "-b:a",
+        audioBitrateKbps(opts.audioBitrate),
+        "-ac",
+        "2",
+        "-ar",
+        "44100",
+        "-shortest",
+        "-movflags",
+        "+faststart",
+        "-progress",
+        "pipe:1",
+        "-nostats",
+        opts.outputPath,
+    ];
+}
+
+/** Silent fixed-size still clip; segments concat with `-c copy` before the mux. */
+export function buildStillSegmentArgs(opts: {
+    imagePath: string;
+    durationMs: number;
+    outputPath: string;
+}): string[] {
+    return [
+        "-y",
+        "-loop",
+        "1",
+        "-framerate",
+        "15",
+        "-i",
+        opts.imagePath,
+        "-t",
+        String(Math.max(1, Math.round(opts.durationMs)) / 1000),
+        ...MIX_STILL_VIDEO_ARGS,
+        "-an",
+        "-movflags",
+        "+faststart",
+        "-progress",
+        "pipe:1",
+        "-nostats",
+        opts.outputPath,
+    ];
+}
+
+export function buildStillMuxArgs(opts: {
+    videoPath: string;
+    audioPath: string;
+    outputPath: string;
+    audioBitrate: number;
+}): string[] {
+    return [
+        "-y",
+        "-i",
+        opts.videoPath,
+        "-i",
+        opts.audioPath,
+        "-c:v",
+        "copy",
+        "-c:a",
+        "aac",
+        "-b:a",
+        audioBitrateKbps(opts.audioBitrate),
+        "-ac",
+        "2",
+        "-ar",
+        "44100",
+        "-shortest",
+        "-movflags",
+        "+faststart",
+        "-progress",
+        "pipe:1",
+        "-nostats",
+        opts.outputPath,
+    ];
+}
+
+/** The last still runs long so `-shortest` trims video, never the mixed audio. */
+const STILL_TAIL_PAD_MS = 500;
+
+/**
+ * Lay stills over an already-mixed audio file. One cover gets the loop-image
+ * path; per-track covers get one silent segment each, concat-copied and muxed,
+ * so differing cover sizes never reach a concat demuxer.
+ */
+export async function bakeStillsOverAudioMp4(opts: {
+    imagePath: string;
+    imagePaths?: string[];
+    audioPath: string;
+    /** Screen time per cover on the mixed timeline. */
+    stillDurationsMs?: number[];
+    outputPath: string;
+    audioBitrate: number;
+    workDir: string;
+    onProgress?: BakeProgressFn;
+    percentFrom?: number;
+    percentTo?: number;
+}): Promise<void> {
+    await mkdir(opts.workDir, { recursive: true });
+    const stills = opts.stillDurationsMs || [];
+    const perTrack =
+        usesPerTrackCovers(opts.imagePaths, stills.length) && stills.some((ms) => ms > 0);
+    const durationMs = stills.reduce((sum, n) => sum + (n > 0 ? n : 0), 0);
+    const percentFrom = opts.percentFrom ?? 50;
+    const percentTo = opts.percentTo ?? 99;
+
+    if (!perTrack) {
+        await runFfmpegWithProgress(
+            buildStillAudioBakeArgs({
+                imagePath: opts.imagePath,
+                audioPath: opts.audioPath,
+                outputPath: opts.outputPath,
+                audioBitrate: opts.audioBitrate,
+            }),
+            {
+                durationMs,
+                durationsMs: stills.length ? stills : [durationMs],
+                trackCount: Math.max(1, stills.length),
+                onProgress: opts.onProgress,
+                failLabel: "Crossfade bake failed",
+                percentFrom,
+                percentTo,
+            },
+        );
+        return;
+    }
+
+    const imagePaths = opts.imagePaths!;
+    const segmentPaths: string[] = [];
+    let elapsed = 0;
+    const lastShown = stills.reduce((last, ms, i) => (ms > 0 ? i : last), 0);
+    for (let i = 0; i < stills.length; i += 1) {
+        if (!(stills[i] > 0)) continue;
+        const segmentPath = path.join(opts.workDir, `still-${String(i + 1).padStart(3, "0")}.mp4`);
+        await runFfmpegWithProgress(
+            buildStillSegmentArgs({
+                imagePath: imagePaths[i],
+                durationMs: stills[i] + (i === lastShown ? STILL_TAIL_PAD_MS : 0),
+                outputPath: segmentPath,
+            }),
+            {
+                durationMs,
+                durationsMs: stills,
+                trackOffsetMs: elapsed,
+                trackCount: stills.length,
+                onProgress: opts.onProgress,
+                failLabel: `Still ${i + 1} bake failed`,
+                percentFrom,
+                percentTo: percentTo - 2,
+            },
+        );
+        segmentPaths.push(segmentPath);
+        elapsed += stills[i];
+    }
+    const concatListPath = path.join(opts.workDir, "stills.txt");
+    await writeFile(concatListPath, buildConcatList(segmentPaths), "utf8");
+    const silentVideoPath = path.join(opts.workDir, "stills.mp4");
+    await execFileAsync(ffmpegBinary(), [
+        "-y",
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+        concatListPath,
+        "-c",
+        "copy",
+        silentVideoPath,
+    ]);
+    await runFfmpegWithProgress(
+        buildStillMuxArgs({
+            videoPath: silentVideoPath,
+            audioPath: opts.audioPath,
+            outputPath: opts.outputPath,
+            audioBitrate: opts.audioBitrate,
+        }),
+        {
+            durationMs,
+            durationsMs: stills,
+            trackCount: stills.length,
+            onProgress: opts.onProgress,
+            failLabel: "Crossfade mux failed",
+            percentFrom: percentTo - 2,
+            percentTo,
+        },
+    );
 }
 
 /** Solid fallback cover when the album has no Primary image. */
