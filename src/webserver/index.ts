@@ -50,7 +50,11 @@ import {
     normalizeMixSeed,
 } from "../audio/listenMix";
 import { cartBakeKey, normalizeCartQueries, normalizeCartTrackIds } from "../audio/listenCart";
-import { resolveCartQueries, resolveCartText } from "../audio/listenCartResolve";
+import {
+    resolveCartQueries,
+    resolveCartText,
+    type CartTrackSearch,
+} from "../audio/listenCartResolve";
 import { buildAlbumListenMix, buildGenreListenMix } from "../audio/listenMixBuild";
 import { bakedAudioFilePath, isBakedAudioProxy, isSafeBakedPath } from "../audio/bakedStream";
 import { parseAlbumListQuery } from "../jellyfin/albumListQuery";
@@ -434,6 +438,9 @@ app.post("/albums/:albumId/mix", requireJellyfin, async (req, res) => {
     );
 });
 
+const cartTrackSearch: CartTrackSearch = (libraryId, searchTerm, limit) =>
+    client.searchMusicTracks(libraryId, searchTerm, limit);
+
 /**
  * Mix cart API (also the agent surface — see docs/listen-mix-cart.md):
  *   POST /listen/cart/resolve  written tracklist -> ordered track ids
@@ -447,9 +454,10 @@ app.post("/listen/cart/resolve", requireJellyfin, async (req, res) => {
                 ? req.body.libraryId.trim()
                 : undefined;
         const queries = normalizeCartQueries(req.body?.queries);
+        const search = { search: cartTrackSearch, libraryId };
         const resolved = queries.length
-            ? await resolveCartQueries(queries, { libraryId })
-            : await resolveCartText(req.body?.text, { libraryId });
+            ? await resolveCartQueries(queries, search)
+            : await resolveCartText(req.body?.text, search);
         if (!resolved.tracks.length && !resolved.unmatched.length) {
             res.status(400).json({ error: "Paste a tracklist or post queries to resolve" });
             return;

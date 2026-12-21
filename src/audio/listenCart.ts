@@ -46,9 +46,9 @@ export function parseTracklistLines(text: unknown): string[] {
         const line = raw
             // leading "01.", "1)", "- ", "* "
             .replace(/^\s*(?:[-*•]|\(?\d{1,3}[.)])\s*/, "")
-            // leading or trailing set timestamps: 00:00, 1:02:03
-            .replace(/^\s*\[?\d{1,2}:\d{2}(?::\d{2})?\]?\s*[-–]?\s*/, "")
-            .replace(/\s*\[?\d{1,2}:\d{2}(?::\d{2})?\]?\s*$/, "")
+            // leading or trailing set timestamps: 00:00, [1:02:03], (4:12)
+            .replace(/^\s*[[(]?\d{1,2}:\d{2}(?::\d{2})?[\])]?\s*[-–]?\s*/, "")
+            .replace(/\s*[[(]?\d{1,2}:\d{2}(?::\d{2})?[\])]?\s*$/, "")
             .trim();
         if (!line || line.length > 200) continue;
         lines.push(line);
@@ -98,19 +98,23 @@ export function trackMatchScore(query: string, candidate: { name?: string | null
 /** Below this a "match" is noise - better to report the line as unmatched. */
 export const TRACK_MATCH_FLOOR = 0.5;
 
+/** Candidates that clear the floor, best first. */
+export function rankTrackMatches<T extends { name?: string | null; artist?: string | null }>(
+    query: string,
+    candidates: T[],
+    floor = TRACK_MATCH_FLOOR,
+): T[] {
+    return candidates
+        .map((candidate) => ({ candidate, score: trackMatchScore(query, candidate) }))
+        .filter((hit) => hit.score >= floor)
+        .sort((a, b) => b.score - a.score)
+        .map((hit) => hit.candidate);
+}
+
 export function pickBestTrackMatch<T extends { name?: string | null; artist?: string | null }>(
     query: string,
     candidates: T[],
     floor = TRACK_MATCH_FLOOR,
 ): T | null {
-    let best: T | null = null;
-    let bestScore = 0;
-    for (const candidate of candidates) {
-        const score = trackMatchScore(query, candidate);
-        if (score > bestScore) {
-            best = candidate;
-            bestScore = score;
-        }
-    }
-    return bestScore >= floor ? best : null;
+    return rankTrackMatches(query, candidates, floor)[0] ?? null;
 }

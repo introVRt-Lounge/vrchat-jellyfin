@@ -6,6 +6,7 @@
  */
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { fetchJsonWithRetry } from '../src/httpRetry';
 
 export type MixCartTrack = {
   itemId: string;
@@ -110,9 +111,11 @@ export function MixCartProvider({ children }: { children: React.ReactNode }) {
     const ids = cartIdsFromSearch(window.location.search);
     if (!ids.length) return;
     let cancelled = false;
-    fetch(`/listen/cart/tracks?ids=${encodeURIComponent(ids.join(','))}`)
-      .then((response) => (response.ok ? response.json() : { tracks: [] }))
-      .then((data: { tracks?: MixCartTrack[] }) => {
+    // Retries 503 while Jellyfin auth warms up, same as the catalog GETs.
+    fetchJsonWithRetry<{ tracks?: MixCartTrack[] }>(
+      `/listen/cart/tracks?ids=${encodeURIComponent(ids.join(','))}`,
+    )
+      .then((data) => {
         if (cancelled || !Array.isArray(data.tracks)) return;
         addMany(data.tracks);
         const url = new URL(window.location.href);

@@ -13,6 +13,12 @@ const {
     pickBestTrackMatch,
     trackMatchScore,
 } = require("../dist/audio/listenCart");
+const {
+    fallbackQueries,
+    mapBounded,
+    resolveCartQueries,
+    resolveCartText,
+} = require("../dist/audio/listenCartResolve");
 const { isPerTrackCoverBakeKey } = require("../dist/audio/listenMix");
 const { stripVisualBakeKey, withVisualBakeKey } = require("../dist/audio/visualBake");
 
@@ -125,6 +131,109 @@ describe("mix cart queries", () => {
     });
 });
 
+describe("resolving a tracklist against the library", () => {
+    const LIBRARY = [
+        { itemId: "t1", name: "Archangel", artist: "Burial", albumId: "a1", runtimeTicks: 100 },
+        { itemId: "t2", name: "Near Dark", artist: "Burial", albumId: "a1", runtimeTicks: 200 },
+        { itemId: "t3", name: "Roygbiv", artist: "Boards of Canada", albumId: "a2", runtimeTicks: 300 },
+    ];
+
+    function stubSearch(rows = LIBRARY) {
+        const terms = [];
+        const search = async (libraryId, term) => {
+            terms.push(term);
+            return rows;
+        };
+        return { search, terms };
+    }
+
+    it("keeps the written order and reports lines the library does not have", async () => {
+        const { search } = stubSearch();
+        const resolved = await resolveCartText(
+            "02. Boards of Canada - Roygbiv (04:12)\nBurial - Archangel\nDolly Parton - Jolene",
+            { search },
+        );
+        assert.deepEqual(
+            resolved.tracks.map((track) => track.itemId),
+            ["t3", "t1"],
+        );
+        assert.deepEqual(resolved.unmatched, ["Dolly Parton - Jolene"]);
+        assert.equal(resolved.tracks[0].runtimeTicks, 300);
+    });
+
+    it("gives a repeated line the next best row instead of the same track twice", async () => {
+        const { search } = stubSearch();
+        const resolved = await resolveCartQueries(["Burial", "Burial"], { search });
+        assert.deepEqual(
+            resolved.tracks.map((track) => track.itemId),
+            ["t1", "t2"],
+        );
+    });
+
+    it("retries on the title alone before giving up on a line", async () => {
+        const { terms } = stubSearch();
+        const search = async (libraryId, term) => {
+            terms.push(term);
+            return term === "Archangel" ? LIBRARY : [];
+        };
+        const resolved = await resolveCartQueries(["Burial - Archangel"], { search });
+        assert.deepEqual(
+            resolved.tracks.map((track) => track.itemId),
+            ["t1"],
+        );
+        assert.deepEqual(terms, ["Burial - Archangel", "Archangel"]);
+        assert.deepEqual(fallbackQueries("Burial - Archangel"), ["Archangel", "Burial"]);
+    });
+
+    it("scopes the search to one library when asked", async () => {
+        const seen = [];
+        const search = async (libraryId, term) => {
+            seen.push(libraryId);
+            return LIBRARY;
+        };
+        await resolveCartQueries(["Burial - Archangel"], { search, libraryId: "lib7" });
+        assert.deepEqual(seen, ["lib7"]);
+    });
+
+    it("searches a long paste in parallel without reordering the result", async () => {
+        const size = 40;
+        let inFlight = 0;
+        let peak = 0;
+        const search = async (libraryId, term) => {
+            inFlight += 1;
+            peak = Math.max(peak, inFlight);
+            await new Promise((resolve) => setTimeout(resolve, 1));
+            inFlight -= 1;
+            return [{ itemId: `id-${term}`, name: term, artist: null }];
+        };
+        const queries = Array.from({ length: size }, (_, i) => `track${i}`);
+        const resolved = await resolveCartQueries(queries, { search });
+        assert.deepEqual(
+            resolved.tracks.map((track) => track.itemId),
+            queries.map((query) => `id-${query}`),
+        );
+        assert.ok(peak > 1, "searches must not run strictly one at a time");
+        assert.ok(peak <= 5, `search concurrency stayed bounded, saw ${peak}`);
+    });
+
+    it("returns an empty resolve for an empty paste", async () => {
+        const { search, terms } = stubSearch();
+        assert.deepEqual(await resolveCartText("   \n\n", { search }), {
+            tracks: [],
+            unmatched: [],
+        });
+        assert.equal(terms.length, 0);
+    });
+
+    it("keeps bounded mapping in input order", async () => {
+        const out = await mapBounded([3, 1, 2], 2, async (n) => {
+            await new Promise((resolve) => setTimeout(resolve, n));
+            return n * 10;
+        });
+        assert.deepEqual(out, [30, 10, 20]);
+    });
+});
+
 describe("mix cart server surface", () => {
     const server = read("src/webserver/index.ts");
 
@@ -141,11 +250,12 @@ describe("mix cart server surface", () => {
         assert.match(server, /app\.get\("\/music\/:libraryId\/tracks"/);
     });
 
-    it("resolves an ordered running order from text or explicit queries", () => {
-        const resolve = read("src/audio/listenCartResolve.ts");
-        assert.match(resolve, /export async function resolveCartQueries/);
-        assert.match(resolve, /export async function resolveCartText/);
-        assert.match(resolve, /unmatched/);
+    it("hands the Jellyfin search to the resolver instead of importing the singleton", () => {
+        assert.match(server, /const cartTrackSearch: CartTrackSearch/);
+        assert.doesNotMatch(
+            read("src/audio/listenCartResolve.ts"),
+            /from "\.\.\/jellyfin"/,
+        );
     });
 
     it("rebuilds cart tracks in the requested order", () => {
