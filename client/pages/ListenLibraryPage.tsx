@@ -9,6 +9,9 @@ import AlbumRequestPanel from '../components/AlbumRequestPanel';
 import AlbumReadyToastWatcher from '../components/AlbumReadyToastWatcher';
 import AlbumWantShelf from '../components/AlbumWantShelf';
 import YoutubeListenPanel from '../components/YoutubeListenPanel';
+import MixCartPanel from '../components/MixCartPanel';
+import MixCartPastePanel from '../components/MixCartPastePanel';
+import { useMixCart } from '../MixCartContext';
 import { fetchJsonWithRetry } from '../../src/httpRetry';
 
 interface AlbumItem {
@@ -22,13 +25,23 @@ interface AlbumItem {
   copyCount?: number;
 }
 
+interface TrackItem {
+  itemId: string;
+  name: string | null;
+  artist: string | null;
+  albumId: string | null;
+  runtimeTicks: number | null;
+}
+
 function ListenLibraryPage() {
   const { libraryId } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
   const navState = (location.state || {}) as { libraryName?: string };
+  const cart = useMixCart();
 
   const [albums, setAlbums] = useState<AlbumItem[]>([]);
+  const [tracks, setTracks] = useState<TrackItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -82,9 +95,17 @@ function ListenLibraryPage() {
       try {
         const params = new URLSearchParams();
         if (q) params.set('q', q);
-        const data = await fetchJsonWithRetry<AlbumItem[]>(`/music/${libraryId}/albums?${params}`);
+        const [data, trackData] = await Promise.all([
+          fetchJsonWithRetry<AlbumItem[]>(`/music/${libraryId}/albums?${params}`),
+          q
+            ? fetchJsonWithRetry<{ tracks: TrackItem[] }>(
+                `/music/${libraryId}/tracks?${params}`,
+              ).catch(() => ({ tracks: [] as TrackItem[] }))
+            : Promise.resolve({ tracks: [] as TrackItem[] }),
+        ]);
         if (cancelled) return;
         setAlbums(data);
+        setTracks(Array.isArray(trackData.tracks) ? trackData.tracks : []);
       } catch (err) {
         console.error('Error fetching albums:', err);
         if (!cancelled) {
@@ -218,6 +239,7 @@ function ListenLibraryPage() {
             </Button>
           </div>
         )}
+        <MixCartPastePanel libraryId={libraryId} />
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
@@ -279,6 +301,53 @@ function ListenLibraryPage() {
         </div>
       )}
 
+      {searchingActive && !searching && tracks.length > 0 && (
+        <section className="mt-10 pt-8 border-t border-gray-800" aria-label="Track results">
+          <h2 className="text-lg font-semibold mb-1">Tracks</h2>
+          <p className="text-sm text-gray-400 mb-3">
+            Add single tracks to the mix cart, then bake that running order as one stream.
+          </p>
+          <Card className="bg-gray-800">
+            <CardBody>
+              <ul className="divide-y divide-gray-700">
+                {tracks.map((track) => (
+                  <li
+                    key={track.itemId}
+                    className="py-2 flex items-center justify-between gap-4 text-sm"
+                  >
+                    <span className="min-w-0">
+                      <span className="block truncate">{track.name || 'Untitled'}</span>
+                      <span className="block truncate text-xs text-gray-400">
+                        {[track.artist, formatRuntime(track.runtimeTicks)]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="light"
+                      className="shrink-0"
+                      isDisabled={cart.has(track.itemId) || cart.isFull}
+                      onPress={() =>
+                        cart.add({
+                          itemId: track.itemId,
+                          name: track.name,
+                          artist: track.artist,
+                          albumId: track.albumId,
+                          runtimeTicks: track.runtimeTicks,
+                        })
+                      }
+                    >
+                      {cart.has(track.itemId) ? 'In cart' : 'Add to cart'}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </CardBody>
+          </Card>
+        </section>
+      )}
+
       {albumRequestsEnabled && searchingActive && !searching && (
         <div className="mt-10 pt-8 border-t border-gray-800 max-w-xl mx-auto">
           <AlbumRequestPanel seedQuery={searchQuery} emphasize={albums.length === 0} />
@@ -308,6 +377,8 @@ function ListenLibraryPage() {
           streamPath={`/music/${libraryId}/genres/${encodeURIComponent(genre)}/mix`}
         />
       )}
+
+      <MixCartPanel />
     </div>
   );
 }

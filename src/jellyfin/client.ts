@@ -693,6 +693,68 @@ export default class JellyfinClient {
         return rows;
     }
 
+    /** Track search for the mix cart. Without a library id it searches every audio item. */
+    public async searchMusicTracks(
+        libraryId: string | undefined,
+        searchTerm: string,
+        limit = 25,
+    ): Promise<Array<MixTrack & { thumbnailUrl: string | null }>> {
+        const term = searchTerm.trim();
+        if (!term) return [];
+        const response = await getItemsApi(this._api).getItems({
+            userId: this.userId!,
+            parentId: libraryId || undefined,
+            recursive: true,
+            includeItemTypes: [BaseItemKind.Audio],
+            searchTerm: term,
+            limit,
+            startIndex: 0,
+            fields: [ItemFields.ParentId, ItemFields.PrimaryImageAspectRatio],
+            enableTotalRecordCount: false,
+        });
+        const rows: Array<MixTrack & { thumbnailUrl: string | null }> = [];
+        for (const item of response.data.Items || []) {
+            const mapped = mapAlbumTrack(item);
+            if (!mapped) continue;
+            const albumId = item.AlbumId || item.ParentId || null;
+            rows.push({
+                itemId: mapped.itemId,
+                name: mapped.name,
+                artist: item.AlbumArtist || item.Artists?.[0] || null,
+                albumId,
+                runtimeTicks: mapped.runtimeTicks,
+                thumbnailUrl: this.getImageUrl(albumId || mapped.itemId, "Primary", item.ImageTags),
+            });
+        }
+        return rows;
+    }
+
+    /** Resolve a hand-picked running order; the caller's id order is the bake order. */
+    public async getAudioTracksByIds(trackIds: string[]): Promise<MixTrack[]> {
+        if (!trackIds.length) return [];
+        const response = await getItemsApi(this._api).getItems({
+            userId: this.userId!,
+            ids: trackIds,
+            fields: [ItemFields.ParentId],
+        });
+        const byId = new Map<string, MixTrack>();
+        for (const item of response.data.Items || []) {
+            if (item.Type !== "Audio") continue;
+            const mapped = mapAlbumTrack(item);
+            if (!mapped) continue;
+            byId.set(mapped.itemId, {
+                itemId: mapped.itemId,
+                name: mapped.name,
+                artist: item.AlbumArtist || item.Artists?.[0] || null,
+                albumId: item.AlbumId || item.ParentId || null,
+                runtimeTicks: mapped.runtimeTicks,
+            });
+        }
+        return trackIds
+            .map((id) => byId.get(id))
+            .filter((row): row is MixTrack => row != null);
+    }
+
     private recordingIndexCache = new Map<
         string,
         { at: number; byRecording: Map<string, MixTrack>; tracks: MixTrack[] }

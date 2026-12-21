@@ -22,6 +22,10 @@ interface AlbumMintModalProps {
   streamPath?: string;
   heading?: string;
   previewPath?: string;
+  /** Merged into the bake POST body — the mix cart sends its running order here. */
+  bakeBody?: Record<string, unknown>;
+  /** Running order to show before the bake reports its own track rows. */
+  initialTracks?: BakeTrack[];
 }
 
 type BakeTrack = {
@@ -67,6 +71,8 @@ function AlbumMintModal({
   streamPath,
   heading,
   previewPath,
+  bakeBody,
+  initialTracks,
 }: AlbumMintModalProps) {
   const [generatedUrl, setGeneratedUrl] = useState('');
   const [expiresAt, setExpiresAt] = useState<string | null>(null);
@@ -117,7 +123,7 @@ function AlbumMintModal({
     setError(null);
     setCopied(false);
     setProgress(null);
-    setMixTracks([]);
+    setMixTracks(initialTracks || []);
     setMixCanExtend(false);
     setMixCount(20);
     setVisualize(false);
@@ -163,8 +169,8 @@ function AlbumMintModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(
           previewPath
-            ? { ttlHours, seed: mixSeed, count: mixCount, visualize }
-            : { ttlHours, visualize },
+            ? { ttlHours, seed: mixSeed, count: mixCount, visualize, ...bakeBody }
+            : { ttlHours, visualize, ...bakeBody },
         ),
       });
       let data = (await response.json().catch(() => ({}))) as Record<string, unknown>;

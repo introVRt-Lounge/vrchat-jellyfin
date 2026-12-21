@@ -6,6 +6,7 @@
 
 import https from "https";
 import fetch, { RequestInit, Response } from "node-fetch";
+import { parseCartBakeKey } from "./listenCart";
 
 export const JELLYFIN_LISTENBRAINZ_ALGORITHM =
     "session_based_days_1825_session_300_contribution_3_threshold_10_limit_100_filter_True_skip_30";
@@ -294,9 +295,11 @@ export function parseGenreMixBakeKey(
     }
 }
 
-/** Album / genre radio bakes use one still per track; plain album bakes do not. */
+/** Album / genre radio and mix cart bakes use one still per track; plain album bakes do not. */
 export function isPerTrackCoverBakeKey(bakeKey: string): boolean {
-    return Boolean(parseMixBakeKey(bakeKey) || parseGenreMixBakeKey(bakeKey));
+    return Boolean(
+        parseMixBakeKey(bakeKey) || parseGenreMixBakeKey(bakeKey) || parseCartBakeKey(bakeKey),
+    );
 }
 
 export function normalizeGenreName(genre: unknown): string {

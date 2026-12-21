@@ -4,6 +4,8 @@ Public `/v/:id` links are **capability URLs** (W3C TAG finding): possession of t
 
 Album Listen mints use the same `/v/:id` path. Those records point at a baked still-art MP4 on the data volume (`audio-bakes/`). After the URL TTL the file is deleted with the capability. Remint from the album page.
 
+Hand-picked sets mint the same way: the **mix cart** carries its running order in the bake key and posts it to `POST /listen/cart/stream`. Spec: [docs/listen-mix-cart.md](listen-mix-cart.md).
+
 **Watch Together** adds Access-bypass join/host pages (`/w/*`) and a WebSocket control plane (`/ws/watch/*`). Guest media prefers **OCI HLS fan-out** (seekable); progressive `/v/:id` is not seekable for HTML5 scrub (see falsification spike). Spec: [docs/watch-together.md](watch-together.md).
 
 ### Cloudflare Access Bypass checklist (Watch Together)

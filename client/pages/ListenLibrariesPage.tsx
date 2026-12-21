@@ -3,6 +3,7 @@ import { Card, CardBody, CardHeader, Button } from '@heroui/react';
 import { useNavigate } from 'react-router-dom';
 import DiscordChatEmbed from '../components/DiscordChatEmbed';
 import HomeModeNav from '../components/HomeModeNav';
+import MixCartPanel from '../components/MixCartPanel';
 import { isListenLibrary } from '../../src/jellyfin/libraryModes';
 import { fetchJsonWithRetry } from '../../src/httpRetry';
 
@@ -139,6 +140,7 @@ function ListenLibrariesPage() {
         ))}
       </div>
       <DiscordChatEmbed />
+      <MixCartPanel />
     </div>
   );
 }
