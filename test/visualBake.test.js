@@ -97,6 +97,7 @@ describe("bakeVisualMp4", () => {
     let dir;
     const prevBin = process.env.LUMIBAKE_BIN;
     const prevUrl = process.env.LUMIBAKE_BAKE_URL;
+    const prevUrls = process.env.LUMIBAKE_BAKE_URLS;
 
     before(async () => {
         dir = await mkdtemp(path.join(os.tmpdir(), "visual-bake-"));
@@ -107,15 +108,22 @@ describe("bakeVisualMp4", () => {
         else process.env.LUMIBAKE_BIN = prevBin;
         if (prevUrl === undefined) delete process.env.LUMIBAKE_BAKE_URL;
         else process.env.LUMIBAKE_BAKE_URL = prevUrl;
+        if (prevUrls === undefined) delete process.env.LUMIBAKE_BAKE_URLS;
+        else process.env.LUMIBAKE_BAKE_URLS = prevUrls;
         await rm(dir, { recursive: true, force: true });
     });
 
     it("reports whether a local baker or remote baker URL is configured", () => {
         delete process.env.LUMIBAKE_BIN;
         delete process.env.LUMIBAKE_BAKE_URL;
+        delete process.env.LUMIBAKE_BAKE_URLS;
         assert.equal(visualBakerConfigured(), false);
         process.env.LUMIBAKE_BIN = "/bin/true";
         assert.equal(visualBakerConfigured(), true);
+        delete process.env.LUMIBAKE_BIN;
+        process.env.LUMIBAKE_BAKE_URLS = "http://127.0.0.1:9,http://127.0.0.1:8";
+        assert.equal(visualBakerConfigured(), true);
+        delete process.env.LUMIBAKE_BAKE_URLS;
     });
 
     it("concats normalized wavs then asks lumibake for a 1280x720 MP4", async () => {
@@ -211,6 +219,7 @@ printf 'remote-mp4-payload-xxxxxxxx-yyyyyyyy' > "$2"
             }
             assert.equal(healthy, true);
             delete process.env.LUMIBAKE_BIN;
+            delete process.env.LUMIBAKE_BAKE_URLS;
             process.env.LUMIBAKE_BAKE_URL = `http://127.0.0.1:${port}`;
             process.env.LUMIBAKE_BAKE_TOKEN = token;
             await bakeVisualMp4({
@@ -219,6 +228,71 @@ printf 'remote-mp4-payload-xxxxxxxx-yyyyyyyy' > "$2"
                 outputPath: output,
             });
             assert.equal(await readFile(output, "utf8"), "remote-mp4-payload-xxxxxxxx-yyyyyyyy");
+        } finally {
+            server.kill("SIGTERM");
+        }
+    });
+
+    it("rings down to the next healthy baker URL", async () => {
+        const wav = path.join(dir, "ring.wav");
+        const playlist = path.join(dir, "ring.txt");
+        const output = path.join(dir, "ring.mp4");
+        const stub = path.join(dir, "fake-ring-lumibake.sh");
+        await execFileAsync(ffmpegBinary(), [
+            "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=0.3",
+            "-ac", "2", "-ar", "44100", wav,
+        ]);
+        await writeFile(playlist, "A|One||0.3\n", "utf8");
+        await writeFile(
+            stub,
+            `#!/bin/sh
+set -eu
+printf 'ring-mp4-payload-xxxxxxxx-yyyyyyyy' > "$2"
+`,
+            { mode: 0o755 },
+        );
+        const port = 18766;
+        const token = "test-token";
+        const server = require("node:child_process").spawn(
+            "python3",
+            [path.join(__dirname, "../scripts/lumibake-bake-server.py")],
+            {
+                env: {
+                    ...process.env,
+                    LUMIBAKE_BIN: stub,
+                    LUMIBAKE_BAKE_TOKEN: token,
+                    LUMIBAKE_BAKE_HOST: "127.0.0.1",
+                    LUMIBAKE_BAKE_PORT: String(port),
+                    LUMIBAKE_BAKE_WORKDIR: path.join(dir, "ring-jobs"),
+                },
+                stdio: ["ignore", "pipe", "pipe"],
+            },
+        );
+        try {
+            const deadline = Date.now() + 5000;
+            let healthy = false;
+            while (Date.now() < deadline) {
+                try {
+                    const ping = await fetch(`http://127.0.0.1:${port}/healthz`);
+                    if (ping.ok) {
+                        healthy = true;
+                        break;
+                    }
+                } catch {
+                    await new Promise((r) => setTimeout(r, 50));
+                }
+            }
+            assert.equal(healthy, true);
+            delete process.env.LUMIBAKE_BIN;
+            delete process.env.LUMIBAKE_BAKE_URL;
+            process.env.LUMIBAKE_BAKE_URLS = `http://127.0.0.1:9,http://127.0.0.1:${port}`;
+            process.env.LUMIBAKE_BAKE_TOKEN = token;
+            await bakeVisualMp4({
+                audioPath: wav,
+                playlistPath: playlist,
+                outputPath: output,
+            });
+            assert.equal(await readFile(output, "utf8"), "ring-mp4-payload-xxxxxxxx-yyyyyyyy");
         } finally {
             server.kill("SIGTERM");
         }
