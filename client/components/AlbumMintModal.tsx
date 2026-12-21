@@ -53,6 +53,16 @@ const STAGE_LABEL: Record<string, string> = {
   done: 'Joined',
 };
 
+/** TTL in clock terms. "24 hours" invites a link that dies mid-event. */
+function expiryLabel(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  const sameDay = date.toDateString() === new Date().toDateString();
+  const time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (sameDay) return `${time} today`;
+  return `${date.toLocaleDateString([], { weekday: 'long' })} ${time}`;
+}
+
 function stageLabel(track: BakeTrack): string {
   const stage = track.stage || 'waiting';
   const base = STAGE_LABEL[stage] || stage;
@@ -94,6 +104,38 @@ function AlbumMintModal({
   const [visualize, setVisualize] = useState(false);
   const [crossfade, setCrossfade] = useState(false);
   const [beatmatch, setBeatmatch] = useState(false);
+  const [proxyId, setProxyId] = useState('');
+  const [revoking, setRevoking] = useState(false);
+  const [revoked, setRevoked] = useState(false);
+
+  const skipped = mixTracks.filter((track) => track.stage === 'skipped');
+
+  const copyPlayLink = async () => {
+    try {
+      await navigator.clipboard.writeText(generatedUrl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 3000);
+    } catch {
+      window.prompt('Copy this play link', generatedUrl);
+    }
+  };
+
+  /** A link pasted into the wrong room stays public until its TTL without this. */
+  const killLink = async () => {
+    if (!proxyId) return;
+    setRevoking(true);
+    try {
+      const response = await fetch(`/streams/${proxyId}/revoke`, { method: 'POST' });
+      if (!response.ok) throw new Error(`Revoke failed: ${response.status}`);
+      setRevoked(true);
+      setGeneratedUrl('');
+      setProxyId('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not kill this link');
+    } finally {
+      setRevoking(false);
+    }
+  };
 
   const loadMix = async (seed: string, count: number, cancelled: () => boolean) => {
     if (!previewPath) return;
@@ -131,6 +173,8 @@ function AlbumMintModal({
     setVisualize(false);
     setCrossfade(false);
     setBeatmatch(false);
+    setProxyId('');
+    setRevoked(false);
     let cancelled = false;
     fetchUiConfig().then((cfg) => {
       if (cancelled) return;
@@ -235,6 +279,7 @@ function AlbumMintModal({
       }
       const url = `${window.location.origin}/v/${data.proxyId}`;
       setGeneratedUrl(url);
+      setProxyId(data.proxyId);
       setExpiresAt(typeof data.expiresAt === 'string' ? data.expiresAt : null);
       setProgress({ phase: 'ready', percent: 100, label: 'Ready' });
       if (Array.isArray(data.tracks)) {
@@ -357,6 +402,14 @@ function AlbumMintModal({
               {error}
             </p>
           )}
+          {/* A dropped track used to be a per-track stage that scrolled past. State the delta. */}
+          {generatedUrl && skipped.length > 0 && (
+            <p className="text-sm text-amber-300" role="status">
+              Pressed without {skipped.map((track) => `"${track.name || 'Untitled'}"`).join(', ')} —{' '}
+              {skipped.length === 1 ? 'it was' : 'they were'} silence. This tape has{' '}
+              {mixTracks.length - skipped.length} of {mixTracks.length} tracks.
+            </p>
+          )}
           {generatedUrl && (
             <div>
               <p className="text-sm text-gray-400 mb-1">Paste into the VRChat video player</p>
@@ -366,10 +419,31 @@ function AlbumMintModal({
                 value={generatedUrl}
                 aria-label="Album stream URL"
               />
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <Button size="sm" color="primary" onPress={copyPlayLink}>
+                  {copied ? 'Copied' : 'Copy play link'}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="light"
+                  color="danger"
+                  isLoading={revoking}
+                  onPress={killLink}
+                >
+                  Kill this link
+                </Button>
+              </div>
               {expiresAt && (
-                <p className="text-xs text-gray-500 mt-1">Expires {expiresAt}</p>
+                <p className="text-xs text-gray-500 mt-2">
+                  Anyone with this link can play it until {expiryLabel(expiresAt)}. After that it
+                  stops working.
+                </p>
               )}
-              {copied && <p className="text-xs text-green-400 mt-1">Copied</p>}
+              {revoked && (
+                <p className="text-xs text-red-300 mt-1" role="status">
+                  Link killed. The file is gone; press again to make a new one.
+                </p>
+              )}
             </div>
           )}
         </ModalBody>

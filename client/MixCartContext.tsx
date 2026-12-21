@@ -7,6 +7,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { fetchJsonWithRetry } from '../src/httpRetry';
+import { CART_MAX_RUNTIME_MS, TICKS_PER_MS } from '../src/audio/listenCue';
 
 export type MixCartTrack = {
   itemId: string;
@@ -25,13 +26,20 @@ export type MixCart = {
   tracks: MixCartTrack[];
   count: number;
   totalTicks: number;
+  totalMs: number;
   isFull: boolean;
+  /** Runtime, not track count, is what makes a bake long and a file big. */
+  isOverRuntime: boolean;
   has: (itemId: string) => boolean;
   add: (track: MixCartTrack) => void;
   addMany: (tracks: MixCartTrack[]) => void;
   remove: (itemId: string) => void;
   move: (from: number, to: number) => void;
   clear: () => void;
+  /** Single-level undo, so a half-present user can be brave with reorder and remove. */
+  undo: () => void;
+  canUndo: boolean;
+  lastAction: string | null;
 };
 
 const MixCartContext = createContext<MixCart | null>(null);
@@ -94,6 +102,9 @@ export function cartIdsFromSearch(search: string): string[] {
 
 export function MixCartProvider({ children }: { children: React.ReactNode }) {
   const [tracks, setTracks] = useState<MixCartTrack[]>(() => readStored());
+  const [undoState, setUndoState] = useState<{ tracks: MixCartTrack[]; action: string } | null>(
+    null,
+  );
 
   useEffect(() => {
     try {
@@ -103,9 +114,26 @@ export function MixCartProvider({ children }: { children: React.ReactNode }) {
     }
   }, [tracks]);
 
-  const addMany = useCallback((incoming: MixCartTrack[]) => {
-    setTracks((current) => appendCartTracks(current, incoming));
-  }, []);
+  /** Every mutation snapshots the order it replaced, so undo is always one tap away. */
+  const mutate = useCallback(
+    (action: string, next: (current: MixCartTrack[]) => MixCartTrack[]) => {
+      setTracks((current) => {
+        const updated = next(current);
+        if (updated !== current) setUndoState({ tracks: current, action });
+        return updated;
+      });
+    },
+    [],
+  );
+
+  const addMany = useCallback(
+    (incoming: MixCartTrack[]) => {
+      mutate(incoming.length === 1 ? 'Added a track' : `Added ${incoming.length} tracks`, (current) =>
+        appendCartTracks(current, incoming),
+      );
+    },
+    [mutate],
+  );
 
   useEffect(() => {
     const ids = cartIdsFromSearch(window.location.search);
@@ -135,20 +163,33 @@ export function MixCartProvider({ children }: { children: React.ReactNode }) {
       (sum, track) => sum + (typeof track.runtimeTicks === 'number' ? track.runtimeTicks : 0),
       0,
     );
+    const totalMs = Math.round(totalTicks / TICKS_PER_MS);
     return {
       tracks,
       count: tracks.length,
       totalTicks,
+      totalMs,
       isFull: tracks.length >= MIX_CART_MAX,
+      isOverRuntime: totalMs > CART_MAX_RUNTIME_MS,
       has: (itemId: string) => tracks.some((track) => track.itemId === itemId),
       add: (track: MixCartTrack) => addMany([track]),
       addMany,
       remove: (itemId: string) =>
-        setTracks((current) => current.filter((track) => track.itemId !== itemId)),
-      move: (from: number, to: number) => setTracks((current) => moveCartTrack(current, from, to)),
-      clear: () => setTracks([]),
+        mutate('Removed a track', (current) =>
+          current.filter((track) => track.itemId !== itemId),
+        ),
+      move: (from: number, to: number) =>
+        mutate('Moved a track', (current) => moveCartTrack(current, from, to)),
+      clear: () => mutate('Cleared the cart', () => []),
+      undo: () => {
+        if (!undoState) return;
+        setTracks(undoState.tracks);
+        setUndoState(null);
+      },
+      canUndo: undoState != null,
+      lastAction: undoState?.action ?? null,
     };
-  }, [tracks, addMany]);
+  }, [tracks, addMany, mutate, undoState]);
 
   return <MixCartContext.Provider value={value}>{children}</MixCartContext.Provider>;
 }

@@ -38,7 +38,34 @@ own still, the same as radio mixes — a cart usually spans albums.
 |-------|------|
 | Album page | **Add to cart** per track, **Add album to mix cart** for the whole record |
 | Listen library page | Track search results with **Add to cart**, plus **Paste a tracklist** |
-| Cart dock (all Listen pages) | Running order, track count + total duration, drag or arrow-key reorder, remove, **Copy cart link**, **Bake this mix** |
+| Summary bar (all Listen pages) | Track count, total runtime, **Review & press**. Holds no rows — editing happens in the editor |
+| Review & press | Cue sheet, cover contact sheet, reuse banner, reorder, **Press this tape** |
+
+### Review as proof
+
+Pressing is slow and one-way, so the review screen is a proof to check rather than a
+warning to dismiss:
+
+- **Cue sheet** — each track with the offset it starts at (`0:00`, `3:42`, `7:42`) and, since
+  the player has no seeking, the wall-clock end: *If you start now, it ends at 23:14*. A set
+  with any unknown track length says the end time is a guess instead of inventing one.
+- **Contact sheet** — the exact stills, in order, as the room will see them.
+- **Already pressed** — `GET /listen/cart/reuse` runs before the press button, so an order
+  that already exists offers its live link instead of implying a fresh encode.
+- **Runtime ceiling** — one bake caps at `CART_MAX_RUNTIME_MS` (4 hours) as well as 100
+  tracks, because ten long tracks outweigh a hundred short ones.
+
+Reorder works three ways for three contexts: drag on desktop, tap-to-pick-up then
+tap-a-row-to-drop on touch, and move-to-top / move-to-end for long jumps. Every mutation is
+undoable once.
+
+### After the press
+
+- The silence skip is stated, not buried: *Pressed without "Interlude" — it was silence.*
+- Expiry reads in clock terms: *Anyone with this link can play it until Tuesday 23:40.*
+- **Kill this link** revokes early via `POST /streams/:id/revoke`, deleting the capability and
+  its file. That route sits outside `/v/*` deliberately — `/v/*` is Cloudflare Access bypass so
+  VRChat can fetch it, and a revoke there would be callable by anyone holding the link.
 
 The cart lives above the routes (`client/MixCartContext.tsx`) and is mirrored to
 `localStorage`, so building a cart across an album page and a search does not lose it.
@@ -77,6 +104,16 @@ selection stays in written order.
 Ids → ordered track rows. Rehydrates a shared cart link, and lets a caller confirm what
 a cart actually contains before baking.
 
+### `GET /listen/cart/reuse?ids=a,b,c`
+
+Has this exact order already been pressed under this render profile? Returns
+`{ reused: false }` or `{ reused: true, proxyId, pressedAt, expiresAt }`. Accepts the same
+`visualize` and `crossfade` parameters as the bake, since those are part of a bake's identity.
+
+### `POST /streams/:id/revoke`
+
+Kill a capability before its TTL: deletes the proxy record and its baked file.
+
 ### `POST /listen/cart/stream`
 
 The posted order → one baked MP4 behind a capability URL.
@@ -104,6 +141,8 @@ GET  /albums/jobs/:jobId    → proxyId → https://host/v/<proxyId>
 | Concern | File |
 |---------|------|
 | Bake key, id/query normalising, tracklist parsing + matching | `src/audio/listenCart.ts` |
+| Cue times, runtime totals, runtime cap | `src/audio/listenCue.ts` |
+| Render profile in the bake key (one helper for bake + reuse) | `src/audio/bakeReuse.ts` (`composeBakeKey`) |
 | Tracklist → tracks against the library (search injected) | `src/audio/listenCartResolve.ts` |
 | Cart key → tracks at bake time | `src/audio/albumStream.ts` (`resolveBakeSource`) |
 | Routes | `src/webserver/index.ts` |
