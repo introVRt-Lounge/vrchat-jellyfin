@@ -61,7 +61,7 @@ Spotify can still be a discovery and request signal: search a track, map it to M
 
 Live two-deck mixing inside one pasted URL does not work. The player is one stream.
 
-- Pre-baked sets: pick tracks, crossfade in ffmpeg, mint one MP4.
+- Pre-baked sets: pick tracks, crossfade in ffmpeg, mint one MP4. Shipped - see [dj-sets.md](dj-sets.md).
 - Radio station: a rolling bake, or an Icecast/HLS stream AVPro can hold, refreshed as a new URL when the hour turns. Respect the five-second URL budget.
 - Two AVPro decks in a custom world, volume envelopes in Udon, AudioLink on both. That is world work. Late joiners and the rate limit will fight it.
 - BPM and key tags, harmonic-mix suggestions, a 45-minute climb from 110 to 128 BPM.

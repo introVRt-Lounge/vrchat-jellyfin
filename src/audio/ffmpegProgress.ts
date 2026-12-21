@@ -49,6 +49,23 @@ export function encodePercent(outTimeMs: number, durationMs: number): number {
     return Math.min(99, pct);
 }
 
+/**
+ * Percent inside one stage of a multi-pass bake, so a crossfade render and the
+ * still pass that follows it keep the job bar moving forward.
+ */
+export function stagePercent(
+    outTimeMs: number,
+    durationMs: number,
+    from: number,
+    to: number,
+): number {
+    const low = Math.min(from, to);
+    const high = Math.max(from, to);
+    if (!Number.isFinite(outTimeMs) || !Number.isFinite(durationMs) || durationMs <= 0) return low;
+    const frac = Math.max(0, Math.min(1, outTimeMs / durationMs));
+    return Math.min(high, Math.max(low, low + Math.floor(frac * (high - low))));
+}
+
 export function trackAtTime(
     durationsMs: number[],
     outTimeMs: number,
