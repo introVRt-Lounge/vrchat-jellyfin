@@ -24,7 +24,8 @@ const { ffmpegBinary } = require("../dist/audio/albumBake");
 describe("visual bake keys", () => {
     it("keeps still and visual capability keys apart", () => {
         assert.equal(withVisualBakeKey("alb1", false), "alb1");
-        assert.equal(withVisualBakeKey("alb1", true), "alb1:viz");
+        assert.equal(withVisualBakeKey("alb1", true), "alb1:viz2");
+        assert.deepEqual(stripVisualBakeKey("alb1:viz2"), { bakeKey: "alb1", visualize: true });
         assert.deepEqual(stripVisualBakeKey("alb1:viz"), { bakeKey: "alb1", visualize: true });
         assert.deepEqual(stripVisualBakeKey("alb1"), { bakeKey: "alb1", visualize: false });
     });
@@ -74,6 +75,20 @@ describe("lumibake playlist", () => {
         assert.equal(
             text,
             "Stereolab|Ping Pong|Mars Audiac Quintet|183.73\nA/B|Track 2||1\n",
+        );
+    });
+
+    it("adds a fifth art column when a cover file is named", () => {
+        const text = buildLumibakePlaylist(
+            [
+                { artist: "Enigma", name: "Sadeness", album: "MCMXC a.D.", art: "art-000.jpg" },
+                { artist: "Enigma", name: "Mea Culpa", album: "MCMXC a.D.", art: "art-001.jpg" },
+            ],
+            [240000, 180000],
+        );
+        assert.equal(
+            text,
+            "Enigma|Sadeness|MCMXC a.D.|240|art-000.jpg\nEnigma|Mea Culpa|MCMXC a.D.|180|art-001.jpg\n",
         );
     });
 });
@@ -151,11 +166,14 @@ printf 'fake-mp4' > "$2"
             "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=0.3",
             "-ac", "2", "-ar", "44100", wav,
         ]);
-        await writeFile(playlist, "A|One||0.3\n", "utf8");
+        await writeFile(playlist, "A|One||0.3|art-000.jpg\n", "utf8");
+        await writeFile(path.join(dir, "art-000.jpg"), "cover-bytes-for-hud", "utf8");
         await writeFile(
             stub,
             `#!/bin/sh
 set -eu
+test -f "$(dirname "$5")/art-000.jpg"
+grep -q 'art-000.jpg' "$5"
 printf 'remote-mp4-payload-xxxxxxxx-yyyyyyyy' > "$2"
 `,
             { mode: 0o755 },

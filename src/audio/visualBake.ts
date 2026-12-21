@@ -1,7 +1,8 @@
 /**
  * Optional MilkDrop picture for an existing Listen bake.
- * lumibake wants one WAV plus a four-column playlist; the GPU baker may be
- * local (LUMIBAKE_BIN) or a LAN studio service (LUMIBAKE_BAKE_URL).
+ * lumibake wants one WAV plus a playlist of artist|title|album|duration and an
+ * optional fifth art column; the GPU baker may be local (LUMIBAKE_BIN) or a LAN
+ * studio service (LUMIBAKE_BAKE_URL).
  */
 
 import { spawn } from "child_process";
@@ -9,12 +10,14 @@ import { readFile, writeFile } from "fs/promises";
 import path from "path";
 import { buildConcatList, ffmpegBinary } from "./albumBake";
 
-const VISUAL_SUFFIX = ":viz";
+const VISUAL_SUFFIX = ":viz2";
+const LEGACY_VISUAL_SUFFIX = ":viz";
 
 export type PlaylistTrack = {
     artist?: string | null;
     name?: string | null;
     album?: string | null;
+    art?: string | null;
 };
 
 export function wantVisualBake(value: unknown): boolean {
@@ -29,6 +32,9 @@ export function withVisualBakeKey(bakeKey: string, visualize: boolean): string {
 export function stripVisualBakeKey(bakeKey: string): { bakeKey: string; visualize: boolean } {
     if (bakeKey.endsWith(VISUAL_SUFFIX)) {
         return { bakeKey: bakeKey.slice(0, -VISUAL_SUFFIX.length), visualize: true };
+    }
+    if (bakeKey.endsWith(LEGACY_VISUAL_SUFFIX)) {
+        return { bakeKey: bakeKey.slice(0, -LEGACY_VISUAL_SUFFIX.length), visualize: true };
     }
     return { bakeKey, visualize: false };
 }
@@ -49,12 +55,15 @@ export function buildLumibakePlaylist(tracks: PlaylistTrack[], durationsMs: numb
         tracks
             .map((track, i) => {
                 const durationMs = durationsMs[i] > 0 ? durationsMs[i] : 0;
-                return [
+                const fields = [
                     sanitizePlaylistField(track.artist),
                     sanitizePlaylistField(track.name) || "Untitled",
                     sanitizePlaylistField(track.album),
                     formatDurationSec(durationMs),
-                ].join("|");
+                ];
+                const art = sanitizePlaylistField(track.art);
+                if (art) fields.push(art);
+                return fields.join("|");
             })
             .join("\n") + (tracks.length ? "\n" : "")
     );
@@ -147,6 +156,21 @@ async function bakeVisualMp4Remote(opts: {
     const form = new FormData();
     form.append("audio", new Blob([audio]), "mix.wav");
     form.append("playlist", new Blob([playlist]), "playlist.txt");
+    const playlistDir = path.dirname(opts.playlistPath);
+    const seen = new Set<string>();
+    for (const line of playlist.toString("utf8").split(/\r?\n/)) {
+        const art = line.split("|")[4]?.trim();
+        if (!art) continue;
+        const base = path.basename(art);
+        if (!base || base === "." || base === ".." || seen.has(base)) continue;
+        seen.add(base);
+        try {
+            const bytes = await readFile(path.join(playlistDir, base));
+            form.append("art", new Blob([bytes]), base);
+        } catch {
+            // Missing art leaves the baker on titles alone.
+        }
+    }
     const headers: Record<string, string> = {};
     if (token) headers.Authorization = `Bearer ${token}`;
     const response = await fetch(`${base}/bake`, {
