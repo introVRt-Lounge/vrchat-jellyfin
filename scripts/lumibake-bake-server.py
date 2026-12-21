@@ -65,7 +65,7 @@ class Handler(BaseHTTPRequestHandler):
         WORKDIR.mkdir(parents=True, exist_ok=True)
         job = Path(tempfile.mkdtemp(prefix="bake-", dir=WORKDIR))
         try:
-            audio, playlist = parse_multipart(ctype, body)
+            audio, playlist, art_files = parse_multipart(ctype, body)
             if not audio:
                 self.send_error(400, "audio required")
                 return
@@ -74,6 +74,16 @@ class Handler(BaseHTTPRequestHandler):
             out = job / "out.mp4"
             wav.write_bytes(audio)
             txt.write_bytes(playlist or b"")
+            stored = set()
+            for name, payload in art_files:
+                dest_name = Path(name.replace("\\", "/")).name
+                if dest_name in {"", ".", "..", "mix.wav", "playlist.txt", "out.mp4"}:
+                    continue
+                dest = job / dest_name
+                dest.write_bytes(payload)
+                stored.add(dest_name)
+            if playlist:
+                txt.write_text(confine_playlist(playlist.decode("utf-8", "replace"), job, stored), encoding="utf-8")
             cmd = [BIN, str(wav), str(out), "1280", "720"]
             if playlist:
                 cmd.append(str(txt))
@@ -97,14 +107,29 @@ class Handler(BaseHTTPRequestHandler):
             shutil.rmtree(job, ignore_errors=True)
 
 
-def parse_multipart(content_type: str, body: bytes) -> tuple[bytes, bytes]:
+def confine_playlist(text: str, job: Path, stored: set[str]) -> str:
+    lines = []
+    for raw in text.splitlines():
+        parts = raw.split("|")
+        if len(parts) >= 5:
+            name = Path(parts[4].strip().replace("\\", "/")).name
+            if name in stored and (job / name).is_file():
+                parts = parts[:4] + [str(job / name)]
+            else:
+                parts = parts[:4]
+        lines.append("|".join(parts))
+    return ("\n".join(lines) + "\n") if lines else ""
+
+
+def parse_multipart(content_type: str, body: bytes) -> tuple[bytes, bytes, list[tuple[str, bytes]]]:
     message = BytesParser(policy=default).parsebytes(
         b"Content-Type: " + content_type.encode("utf-8") + b"\r\n\r\n" + body
     )
     audio = b""
     playlist = b""
+    art_files: list[tuple[str, bytes]] = []
     if not message.is_multipart():
-        return audio, playlist
+        return audio, playlist, art_files
     for part in message.iter_parts():
         name = part.get_param("name", header="content-disposition")
         payload = part.get_payload(decode=True) or b""
@@ -112,7 +137,11 @@ def parse_multipart(content_type: str, body: bytes) -> tuple[bytes, bytes]:
             audio = payload
         elif name == "playlist":
             playlist = payload
-    return audio, playlist
+        elif name == "art":
+            filename = part.get_filename() or ""
+            if filename:
+                art_files.append((filename, payload))
+    return audio, playlist, art_files
 
 
 def main() -> None:

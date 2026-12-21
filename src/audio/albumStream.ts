@@ -249,7 +249,7 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
             );
             await normalizeTrackAudio(raw, dest);
             const durationMs = (await probeTrackDurationMs(dest)) || Math.round((silence.durationSec || 1) * 1000);
-            if (perTrackCovers) {
+            if (perTrackCovers || visual.visualize) {
                 const candidates = mixCoverCandidateIds(track);
                 const cacheKey = candidates.join("|") || track.itemId;
                 let trackCover = coverCache.get(cacheKey);
@@ -298,10 +298,11 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
             await writeFile(
                 playlistPath,
                 buildLumibakePlaylist(
-                    kept.map((track) => ({
+                    kept.map((track, i) => ({
                         artist: track.artist,
                         name: track.name,
                         album: null,
+                        art: imagePaths[i] ? path.basename(imagePaths[i]) : null,
                     })),
                     durationsMs,
                 ),
