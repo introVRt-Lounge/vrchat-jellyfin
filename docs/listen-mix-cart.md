@@ -68,7 +68,9 @@ curl -X POST https://host/listen/cart/resolve \
 ```
 
 Lines that do not clear the match floor come back in `unmatched` rather than being
-bent onto the nearest track.
+bent onto the nearest track. A long paste is searched a few lines at a time (bounded
+pool) so a 100-line list answers well inside Cloudflare's ~100s origin timeout, while
+selection stays in written order.
 
 ### `GET /listen/cart/tracks?ids=a,b,c`
 
@@ -102,7 +104,7 @@ GET  /albums/jobs/:jobId    → proxyId → https://host/v/<proxyId>
 | Concern | File |
 |---------|------|
 | Bake key, id/query normalising, tracklist parsing + matching | `src/audio/listenCart.ts` |
-| Tracklist → tracks against the library | `src/audio/listenCartResolve.ts` |
+| Tracklist → tracks against the library (search injected) | `src/audio/listenCartResolve.ts` |
 | Cart key → tracks at bake time | `src/audio/albumStream.ts` (`resolveBakeSource`) |
 | Routes | `src/webserver/index.ts` |
 | Cart state | `client/MixCartContext.tsx` |
