@@ -23,4 +23,11 @@ describe("bake modal progress", () => {
         assert.match(modal, /Keep the minted URL on screen when the clipboard is blocked/);
         assert.match(modal, /status === 'ready'[\s\S]*setMixTracks/);
     });
+
+    it("offers a visualizations checkbox and sends it with the bake request", () => {
+        assert.match(modal, /Checkbox/);
+        assert.match(modal, /Add visualizations to this bake/);
+        assert.match(modal, /visualize/);
+        assert.match(modal, /JSON\.stringify\([\s\S]*visualize/);
+    });
 });

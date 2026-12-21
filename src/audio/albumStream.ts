@@ -4,7 +4,7 @@
  */
 
 import { createWriteStream } from "fs";
-import { mkdir, rm, unlink } from "fs/promises";
+import { mkdir, rm, unlink, writeFile } from "fs/promises";
 import path from "path";
 import { pipeline } from "stream/promises";
 import fetch from "node-fetch";
@@ -35,6 +35,13 @@ import {
     type MixTrack,
 } from "./listenMix";
 import { buildAlbumListenMix, buildGenreListenMix } from "./listenMixBuild";
+import {
+    bakeVisualMp4,
+    buildLumibakePlaylist,
+    concatTrackWavs,
+    stripVisualBakeKey,
+    visualBakerConfigured,
+} from "./visualBake";
 import type { AlbumTrack } from "../jellyfin/albumCatalog";
 
 export function audioBakeDir(): string {
@@ -126,7 +133,11 @@ function trackRows(tracks: MixTrack[], stages: Array<Pick<AudioJobTrack, "stage"
 }
 
 export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResult> {
-    const source = await resolveBakeSource(job.albumId);
+    const visual = stripVisualBakeKey(job.albumId);
+    if (visual.visualize && !visualBakerConfigured()) {
+        throw new Error("Visualization baker is not configured");
+    }
+    const source = await resolveBakeSource(visual.bakeKey);
     const stages: Array<Pick<AudioJobTrack, "stage" | "percent">> = source.tracks.map(() => ({
         stage: "waiting",
         percent: 0,
@@ -135,7 +146,7 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
     await updateAudioJobProgress(job.jobId, {
         phase: "prepare",
         percent: 1,
-        label: "Fetching cover art",
+        label: visual.visualize ? "Preparing tracks" : "Fetching cover art",
         current: 0,
         total: source.tracks.length,
     });
@@ -146,7 +157,7 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
 
     try {
         const coverPath = path.join(workDir, "cover.jpg");
-        const perTrackCovers = isPerTrackCoverBakeKey(job.albumId);
+        const perTrackCovers = !visual.visualize && isPerTrackCoverBakeKey(visual.bakeKey);
         const tryFetchCover = async (itemId: string, dest: string): Promise<boolean> => {
             const image = await client.getItemImage(itemId, "Primary", {
                 maxWidth: 720,
@@ -164,7 +175,9 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
             }
             await writeFallbackCover(dest);
         };
-        if (!perTrackCovers) {
+        if (visual.visualize) {
+            await writeFallbackCover(coverPath);
+        } else if (!perTrackCovers) {
             await fetchCover([source.coverItemId], coverPath);
         } else {
             await writeFallbackCover(coverPath);
@@ -271,6 +284,52 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
         );
 
         const outputPath = path.join(bakeRoot, `${job.jobId}.mp4`);
+        if (visual.visualize) {
+            await updateAudioJobProgress(job.jobId, {
+                phase: "join",
+                percent: 70,
+                label: "Joining audio for MilkDrop visuals",
+                current: kept.length,
+                total: source.tracks.length,
+            });
+            const joinedWav = path.join(workDir, "visual-mix.wav");
+            const playlistPath = path.join(workDir, "visual-playlist.txt");
+            await concatTrackWavs(trackPaths, joinedWav, workDir);
+            await writeFile(
+                playlistPath,
+                buildLumibakePlaylist(
+                    kept.map((track) => ({
+                        artist: track.artist,
+                        name: track.name,
+                        album: null,
+                    })),
+                    durationsMs,
+                ),
+                "utf8",
+            );
+            await updateAudioJobProgress(job.jobId, {
+                phase: "join",
+                percent: 80,
+                label: "Painting MilkDrop visuals",
+                current: kept.length,
+                total: source.tracks.length,
+            });
+            await bakeVisualMp4({
+                audioPath: joinedWav,
+                playlistPath,
+                outputPath,
+            });
+            const proxy = ProxyManager.createProxy(
+                job.albumId,
+                { bakedFilePath: outputPath },
+                job.ttlMs,
+            );
+            return {
+                proxyId: proxy.id,
+                filePath: outputPath,
+                expiresAt: proxy.expiresAt(ProxyManager.PROXY_TIMEOUT).toISOString(),
+            };
+        }
         let lastJoinUpdate = 0;
         let joinWrite = Promise.resolve();
         await bakeAlbumMp4({
