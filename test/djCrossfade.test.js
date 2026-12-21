@@ -24,6 +24,7 @@ const {
     withCrossfadeBakeKey,
 } = require("../dist/audio/crossfade");
 const { mixBakeKey, parseMixBakeKey } = require("../dist/audio/listenMix");
+const { cartBakeKey, parseCartBakeKey } = require("../dist/audio/listenCart");
 const { stripVisualBakeKey, withVisualBakeKey } = require("../dist/audio/visualBake");
 const {
     bakeStillsOverAudioMp4,
@@ -57,6 +58,14 @@ describe("crossfade bake keys", () => {
         const fade = stripCrossfadeBakeKey(visual.bakeKey);
         assert.equal(fade.crossfadeMs, 6000);
         assert.deepEqual(parseMixBakeKey(fade.bakeKey), { albumId: "alb1", seed: "seed9", count: 20 });
+    });
+
+    it("leaves a hand-picked cart key parseable", () => {
+        const key = withCrossfadeBakeKey(cartBakeKey(["aaa", "bbb"]), 6);
+        assert.equal(key, "cart1:aaa,bbb:xf6");
+        const fade = stripCrossfadeBakeKey(key);
+        assert.equal(fade.crossfadeMs, 6000);
+        assert.deepEqual(parseCartBakeKey(fade.bakeKey), ["aaa", "bbb"]);
     });
 
     it("reads the request flag as a toggle or an overlap in seconds", () => {

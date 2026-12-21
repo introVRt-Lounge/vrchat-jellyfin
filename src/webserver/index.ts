@@ -511,6 +511,7 @@ app.post("/listen/cart/stream", requireJellyfin, async (req, res) => {
         ttlMs,
         "Mix Cart",
         wantVisualBake(req.body?.visualize),
+        crossfadeSecondsFromRequest(req.body?.crossfade),
     );
 });
 

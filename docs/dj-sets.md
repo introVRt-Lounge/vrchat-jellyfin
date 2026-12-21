@@ -9,12 +9,15 @@ Issue: [#141](https://github.com/introVRt-Lounge/vrchat-jellyfin/issues/141).
 ## Using it
 
 The mint modal shows **DJ join: crossfade tracks into one continuous set** for
-any bake with more than one track. The ordered track list is whatever the bake
-already uses - album order, Instant Mix order, or genre radio order.
+any bake with more than one track, including the
+[mix cart](listen-mix-cart.md). The ordered track list is whatever the bake
+already uses - cart order, album order, Instant Mix order, or genre radio
+order.
 
 The bake routes take the same option:
 
 ```jsonc
+POST /listen/cart/stream              { "ttlHours": 24, "trackIds": ["..."], "crossfade": true }
 POST /albums/:albumId/stream          { "ttlHours": 24, "crossfade": true }
 POST /albums/:albumId/mix             { "ttlHours": 24, "seed": "...", "count": 20, "crossfade": 8 }
 POST /music/:libraryId/genres/:genre/mix  { "ttlHours": 24, "seed": "...", "crossfade": true }
