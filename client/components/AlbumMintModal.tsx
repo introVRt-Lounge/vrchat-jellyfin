@@ -9,6 +9,7 @@ import {
   Select,
   SelectItem,
   Progress,
+  Checkbox,
 } from '@heroui/react';
 import { fetchUiConfig, type StreamDurationOption } from '../uiConfig';
 
@@ -84,6 +85,7 @@ function AlbumMintModal({
   const [mixCanExtend, setMixCanExtend] = useState(false);
   const [mixMax, setMixMax] = useState(100);
   const [extending, setExtending] = useState(false);
+  const [visualize, setVisualize] = useState(false);
 
   const loadMix = async (seed: string, count: number, cancelled: () => boolean) => {
     if (!previewPath) return;
@@ -118,6 +120,7 @@ function AlbumMintModal({
     setMixTracks([]);
     setMixCanExtend(false);
     setMixCount(20);
+    setVisualize(false);
     let cancelled = false;
     fetchUiConfig().then((cfg) => {
       if (cancelled) return;
@@ -159,7 +162,9 @@ function AlbumMintModal({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(
-          previewPath ? { ttlHours, seed: mixSeed, count: mixCount } : { ttlHours },
+          previewPath
+            ? { ttlHours, seed: mixSeed, count: mixCount, visualize }
+            : { ttlHours, visualize },
         ),
       });
       let data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
@@ -281,6 +286,14 @@ function AlbumMintModal({
               </Button>
             </div>
           )}
+          <Checkbox
+            isSelected={visualize}
+            onValueChange={setVisualize}
+            size="sm"
+            classNames={{ label: 'text-sm text-gray-200' }}
+          >
+            Add visualizations to this bake
+          </Checkbox>
           <Select
             label="URL lifetime"
             selectedKeys={new Set([String(ttlHours)])}

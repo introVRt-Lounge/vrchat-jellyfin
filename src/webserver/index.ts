@@ -53,6 +53,7 @@ import { buildAlbumListenMix, buildGenreListenMix } from "../audio/listenMixBuil
 import { bakedAudioFilePath, isBakedAudioProxy, isSafeBakedPath } from "../audio/bakedStream";
 import { parseAlbumListQuery } from "../jellyfin/albumListQuery";
 import { findReusableBake } from "../audio/bakeReuse";
+import { visualBakerConfigured, wantVisualBake, withVisualBakeKey } from "../audio/visualBake";
 import { existsSync } from "fs";
 import WatchTogetherManager from "../watchTogether/sessionManager";
 import WatchTogetherStore from "../watchTogether/sessionStore";
@@ -282,6 +283,7 @@ app.post("/music/:libraryId/genres/:genre/mix", requireJellyfin, async (req, res
         genreMixBakeKey(req.params.libraryId, genre, seed, count),
         ttlMs,
         "Genre Mix",
+        wantVisualBake(req.body?.visualize),
     );
 });
 
@@ -323,7 +325,18 @@ function readBakeTtl(req: express.Request, res: express.Response): number | null
     return wanted.ttlMs;
 }
 
-function reuseOrStartBake(res: express.Response, bakeKey: string, ttlMs: number, label: string) {
+function reuseOrStartBake(
+    res: express.Response,
+    bakeKey: string,
+    ttlMs: number,
+    label: string,
+    visualize = false,
+) {
+    if (visualize && !visualBakerConfigured()) {
+        res.status(503).json({ error: "Visualization baker is not configured" });
+        return;
+    }
+    bakeKey = withVisualBakeKey(bakeKey, visualize);
     const reused = findReusableBake(ProxyManager.getProxies(), bakeKey);
     if (reused) {
         res.json({
@@ -358,7 +371,7 @@ app.post("/albums/:albumId/stream", requireJellyfin, async (req, res) => {
         return;
     }
 
-    reuseOrStartBake(res, albumId, ttlMs, "Album");
+    reuseOrStartBake(res, albumId, ttlMs, "Album", wantVisualBake(req.body?.visualize));
 });
 
 function mixRequestSeed(value: unknown): string {
@@ -394,7 +407,13 @@ app.post("/albums/:albumId/mix", requireJellyfin, async (req, res) => {
         return;
     }
     const count = normalizeMixCount(req.body?.count);
-    reuseOrStartBake(res, mixBakeKey(albumId, seed, count), ttlMs, "Instant Mix");
+    reuseOrStartBake(
+        res,
+        mixBakeKey(albumId, seed, count),
+        ttlMs,
+        "Instant Mix",
+        wantVisualBake(req.body?.visualize),
+    );
 });
 
 app.post("/tracks/:trackId/stream", requireJellyfin, async (req, res) => {
@@ -406,7 +425,7 @@ app.post("/tracks/:trackId/stream", requireJellyfin, async (req, res) => {
         res.status(404).json({ error: "Track not found" });
         return;
     }
-    reuseOrStartBake(res, trackId, ttlMs, "Track");
+    reuseOrStartBake(res, trackId, ttlMs, "Track", wantVisualBake(req.body?.visualize));
 });
 
 app.get("/items/:itemId/details", requireJellyfin, async (req, res) => {
