@@ -159,7 +159,7 @@ describe("ledger wiring", () => {
     });
 
     it("serves history and ties revoke to it", () => {
-        assert.match(server, /app\.get\("\/listen\/ledger"/);
+        assert.match(server, /app\.get\("\/listen\/ledger\/recent"/);
         assert.match(server, /void markRevoked\(req\.params\.id\)/);
         assert.match(server, /void loadLedger\(\)/);
     });
