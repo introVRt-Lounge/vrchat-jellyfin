@@ -49,6 +49,8 @@ import {
     normalizeMixCount,
     normalizeMixSeed,
 } from "../audio/listenMix";
+import { cartBakeKey, normalizeCartQueries, normalizeCartTrackIds } from "../audio/listenCart";
+import { resolveCartQueries, resolveCartText } from "../audio/listenCartResolve";
 import { buildAlbumListenMix, buildGenreListenMix } from "../audio/listenMixBuild";
 import { bakedAudioFilePath, isBakedAudioProxy, isSafeBakedPath } from "../audio/bakedStream";
 import { parseAlbumListQuery } from "../jellyfin/albumListQuery";
@@ -235,6 +237,22 @@ app.get("/music/:libraryId/albums", requireJellyfin, async (req, res) => {
     }
 });
 
+// Track search feeds the mix cart: pick single tracks, not whole albums.
+app.get("/music/:libraryId/tracks", requireJellyfin, async (req, res) => {
+    try {
+        const parsed = parseAlbumListQuery(req.query);
+        if (parsed.mode !== "search") {
+            res.json({ tracks: [] });
+            return;
+        }
+        const tracks = await client.searchMusicTracks(req.params.libraryId, parsed.q, parsed.limit);
+        res.json({ tracks });
+    } catch (error) {
+        logJellyfinError("Error searching music tracks:", error);
+        res.status(500).json({ error: "Failed to search tracks" });
+    }
+});
+
 app.get("/music/:libraryId/genres", requireJellyfin, async (req, res) => {
     try {
         const genres = await client.listMusicGenres(req.params.libraryId);
@@ -412,6 +430,67 @@ app.post("/albums/:albumId/mix", requireJellyfin, async (req, res) => {
         mixBakeKey(albumId, seed, count),
         ttlMs,
         "Instant Mix",
+        wantVisualBake(req.body?.visualize),
+    );
+});
+
+/**
+ * Mix cart API (also the agent surface — see docs/listen-mix-cart.md):
+ *   POST /listen/cart/resolve  written tracklist -> ordered track ids
+ *   GET  /listen/cart/tracks   ids -> ordered rows (rehydrate a shared cart)
+ *   POST /listen/cart/stream   ids -> one baked capability URL
+ */
+app.post("/listen/cart/resolve", requireJellyfin, async (req, res) => {
+    try {
+        const libraryId =
+            typeof req.body?.libraryId === "string" && req.body.libraryId.trim()
+                ? req.body.libraryId.trim()
+                : undefined;
+        const queries = normalizeCartQueries(req.body?.queries);
+        const resolved = queries.length
+            ? await resolveCartQueries(queries, { libraryId })
+            : await resolveCartText(req.body?.text, { libraryId });
+        if (!resolved.tracks.length && !resolved.unmatched.length) {
+            res.status(400).json({ error: "Paste a tracklist or post queries to resolve" });
+            return;
+        }
+        res.json(resolved);
+    } catch (error) {
+        logJellyfinError("Error resolving mix cart tracklist:", error);
+        res.status(500).json({ error: "Failed to resolve this tracklist" });
+    }
+});
+
+app.get("/listen/cart/tracks", requireJellyfin, async (req, res) => {
+    try {
+        const raw = typeof req.query.ids === "string" ? req.query.ids : "";
+        const trackIds = normalizeCartTrackIds(raw.split(","));
+        if (!trackIds.length) {
+            res.status(400).json({ error: "Track ids required" });
+            return;
+        }
+        const tracks = await client.getAudioTracksByIds(trackIds);
+        res.json({ tracks });
+    } catch (error) {
+        logJellyfinError("Error loading mix cart tracks:", error);
+        res.status(500).json({ error: "Failed to load these tracks" });
+    }
+});
+
+// Hand-picked mix cart: the posted order is the bake order.
+app.post("/listen/cart/stream", requireJellyfin, async (req, res) => {
+    const ttlMs = readBakeTtl(req, res);
+    if (ttlMs == null) return;
+    const trackIds = normalizeCartTrackIds(req.body?.trackIds);
+    if (!trackIds.length) {
+        res.status(400).json({ error: "Add tracks to the mix cart first" });
+        return;
+    }
+    reuseOrStartBake(
+        res,
+        cartBakeKey(trackIds),
+        ttlMs,
+        "Mix Cart",
         wantVisualBake(req.body?.visualize),
     );
 });

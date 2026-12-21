@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Button, Card, CardBody } from '@heroui/react';
 import AlbumMintModal from '../components/AlbumMintModal';
+import MixCartPanel from '../components/MixCartPanel';
+import { useMixCart } from '../MixCartContext';
 import { formatRuntime } from '../formatRuntime';
 import { fetchJsonWithRetry } from '../../src/httpRetry';
 
@@ -27,6 +29,7 @@ type AlbumDetails = {
 function AlbumPage() {
   const { albumId } = useParams();
   const navigate = useNavigate();
+  const cart = useMixCart();
   const [details, setDetails] = useState<AlbumDetails | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -113,6 +116,22 @@ function AlbumPage() {
             <Button variant="bordered" onPress={() => setMixOpen(true)}>
               Instant Mix radio
             </Button>
+            <Button
+              variant="bordered"
+              onPress={() =>
+                cart.addMany(
+                  tracks.map((track) => ({
+                    itemId: track.itemId,
+                    name: track.name,
+                    artist: album.artist,
+                    albumId: album.itemId,
+                    runtimeTicks: track.runtimeTicks,
+                  })),
+                )
+              }
+            >
+              Add album to mix cart
+            </Button>
           </div>
         </div>
       </div>
@@ -128,6 +147,22 @@ function AlbumPage() {
                 </span>
                 <span className="flex items-center gap-3 shrink-0">
                   <span className="text-gray-400">{formatRuntime(track.runtimeTicks)}</span>
+                  <Button
+                    size="sm"
+                    variant="light"
+                    isDisabled={cart.has(track.itemId) || cart.isFull}
+                    onPress={() =>
+                      cart.add({
+                        itemId: track.itemId,
+                        name: track.name,
+                        artist: album.artist,
+                        albumId: album.itemId,
+                        runtimeTicks: track.runtimeTicks,
+                      })
+                    }
+                  >
+                    {cart.has(track.itemId) ? 'In cart' : 'Add to cart'}
+                  </Button>
                   <Button
                     size="sm"
                     variant="light"
@@ -170,6 +205,7 @@ function AlbumPage() {
         streamPath={trackMint ? `/tracks/${trackMint.itemId}/stream` : undefined}
         heading="Bake this track"
       />
+      <MixCartPanel />
     </div>
   );
 }

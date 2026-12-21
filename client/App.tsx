@@ -10,6 +10,7 @@ import ListenLibraryPage from './pages/ListenLibraryPage';
 import AlbumPage from './pages/AlbumPage';
 import WatchTogetherPage from './pages/WatchTogetherPage';
 import { SiteConfigProvider } from './SiteConfigContext';
+import { MixCartProvider } from './MixCartContext';
 import { applyUiTheme, fetchUiConfig, type UiConfig } from './uiConfig';
 
 function App() {
@@ -44,29 +45,31 @@ function App() {
 
   return (
     <SiteConfigProvider value={config}>
-      <div className="app-shell min-h-screen bg-gray-900 text-white">
-        <Routes>
-          <Route path="/" element={<LibrariesPage />} />
-          <Route path="/library/:libraryId" element={<LibraryPage />} />
-          <Route path="/tvshow/:showId" element={<TVShowPage />} />
-          <Route path="/season/:seasonId" element={<SeasonPage />} />
-          <Route path="/item/:itemId" element={<ItemPage />} />
-          <Route
-            path="/listen"
-            element={listenOn ? <ListenLibrariesPage /> : <Navigate to="/" replace />}
-          />
-          <Route
-            path="/listen/:libraryId"
-            element={listenOn ? <ListenLibraryPage /> : <Navigate to="/" replace />}
-          />
-          <Route
-            path="/album/:albumId"
-            element={listenOn ? <AlbumPage /> : <Navigate to="/" replace />}
-          />
-          <Route path="/w/:sessionId" element={<WatchTogetherPage />} />
-          <Route path="/w/:sessionId/host" element={<WatchTogetherPage />} />
-        </Routes>
-      </div>
+      <MixCartProvider>
+        <div className="app-shell min-h-screen bg-gray-900 text-white">
+          <Routes>
+            <Route path="/" element={<LibrariesPage />} />
+            <Route path="/library/:libraryId" element={<LibraryPage />} />
+            <Route path="/tvshow/:showId" element={<TVShowPage />} />
+            <Route path="/season/:seasonId" element={<SeasonPage />} />
+            <Route path="/item/:itemId" element={<ItemPage />} />
+            <Route
+              path="/listen"
+              element={listenOn ? <ListenLibrariesPage /> : <Navigate to="/" replace />}
+            />
+            <Route
+              path="/listen/:libraryId"
+              element={listenOn ? <ListenLibraryPage /> : <Navigate to="/" replace />}
+            />
+            <Route
+              path="/album/:albumId"
+              element={listenOn ? <AlbumPage /> : <Navigate to="/" replace />}
+            />
+            <Route path="/w/:sessionId" element={<WatchTogetherPage />} />
+            <Route path="/w/:sessionId/host" element={<WatchTogetherPage />} />
+          </Routes>
+        </div>
+      </MixCartProvider>
     </SiteConfigProvider>
   );
 }

@@ -34,6 +34,7 @@ import {
     parseMixBakeKey,
     type MixTrack,
 } from "./listenMix";
+import { parseCartBakeKey } from "./listenCart";
 import { buildAlbumListenMix, buildGenreListenMix } from "./listenMixBuild";
 import {
     bakeVisualMp4,
@@ -87,6 +88,12 @@ async function resolveBakeSource(bakeKey: string): Promise<{
     if (mix) {
         const built = await buildAlbumListenMix(mix.albumId, { seed: mix.seed, count: mix.count });
         return { coverItemId: mix.albumId, tracks: built.tracks };
+    }
+    const cart = parseCartBakeKey(bakeKey);
+    if (cart) {
+        const tracks = await client.getAudioTracksByIds(cart);
+        if (!tracks.length) throw new Error("Mix cart tracks are no longer in the library");
+        return { coverItemId: tracks[0].albumId || tracks[0].itemId, tracks };
     }
     const genreMix = parseGenreMixBakeKey(bakeKey);
     if (genreMix) {
