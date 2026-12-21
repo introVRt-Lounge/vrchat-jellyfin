@@ -124,8 +124,8 @@ describe("auto gain", () => {
     it("corrects a hot master instead of surrendering to its peak", () => {
         // A modern master sits at roughly -1 dBTP; the mix-bus limiter owns the overshoot.
         assert.equal(autoGainDb({ durationMs: 1000, integratedLufs: -16, truePeakDb: -0.9 }, -14), 2);
-        assert.equal(needsLimiter([{ startMs: 0, durationMs: 1, gainDb: 2 }]), true);
-        assert.equal(needsLimiter([{ startMs: 0, durationMs: 1, gainDb: -2 }]), false);
+        assert.equal(needsLimiter([{ startMs: 0, durationMs: 1, gainDb: 2, tempoRatio: 1 }]), true);
+        assert.equal(needsLimiter([{ startMs: 0, durationMs: 1, gainDb: -2, tempoRatio: 1 }]), false);
     });
 
     it("stays neutral without a measurement", () => {
@@ -149,8 +149,8 @@ describe("planDjMix", () => {
             requestedOverlapMs: 6000,
             target: -14,
         });
-        assert.deepEqual(plan.inputs[0], { startMs: 1200, durationMs: 194800, gainDb: 0 });
-        assert.deepEqual(plan.inputs[1], { startMs: 0, durationMs: 180000, gainDb: 0 });
+        assert.deepEqual(plan.inputs[0], { startMs: 1200, durationMs: 194800, gainDb: 0, tempoRatio: 1 });
+        assert.deepEqual(plan.inputs[1], { startMs: 0, durationMs: 180000, gainDb: 0, tempoRatio: 1 });
         assert.deepEqual(plan.overlapsMs, [6000]);
         assert.equal(plan.totalMs, 194800 + 180000 - 6000);
         assert.equal(
@@ -167,7 +167,7 @@ describe("planDjMix", () => {
             ],
             requestedOverlapMs: 6000,
         });
-        assert.deepEqual(plan.inputs[0], { startMs: 0, durationMs: 1500, gainDb: 0 });
+        assert.deepEqual(plan.inputs[0], { startMs: 0, durationMs: 1500, gainDb: 0, tempoRatio: 1 });
     });
 });
 
@@ -201,7 +201,10 @@ describe("buildCrossfadeFilter", () => {
     });
 
     it("refuses a single-track set", () => {
-        assert.throws(() => buildCrossfadeFilter([{ startMs: 0, durationMs: 1, gainDb: 0 }], []), /two tracks/);
+        assert.throws(
+            () => buildCrossfadeFilter([{ startMs: 0, durationMs: 1, gainDb: 0, tempoRatio: 1 }], []),
+            /two tracks/,
+        );
     });
 
     it("passes the cue trim to ffmpeg as input seek and length", () => {

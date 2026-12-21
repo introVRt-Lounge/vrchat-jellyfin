@@ -92,15 +92,25 @@ export type DjTrackAnalysis = {
     /** EBU R128 integrated loudness; null when the probe could not measure it. */
     integratedLufs?: number | null;
     truePeakDb?: number | null;
+    /** `atempo` factor from beatmatching; 1 or absent leaves the tempo alone. */
+    tempoRatio?: number;
 };
 
 export type DjInput = {
     /** Cue-in offset in the source file. */
     startMs: number;
-    /** Playable length after cue trim. */
+    /** Playable length after cue trim, in source time (before any stretch). */
     durationMs: number;
     gainDb: number;
+    /** `atempo` factor; 1 plays the track at its own tempo. */
+    tempoRatio: number;
 };
+
+/** Source seconds become `source / ratio` seconds of set once stretched. */
+export function stretchedMs(input: DjInput): number {
+    const ratio = input.tempoRatio > 0 ? input.tempoRatio : 1;
+    return Math.round(input.durationMs / ratio);
+}
 
 export type DjMixPlan = {
     inputs: DjInput[];
@@ -192,9 +202,14 @@ export function planDjMix(opts: {
     const target = typeof opts.target === "number" ? opts.target : DEFAULT_TARGET_LUFS;
     const inputs: DjInput[] = opts.tracks.map((track) => {
         const { startMs, durationMs } = cueTrim(track);
-        return { startMs, durationMs, gainDb: autoGainDb(track, target) };
+        return {
+            startMs,
+            durationMs,
+            gainDb: autoGainDb(track, target),
+            tempoRatio: track.tempoRatio && track.tempoRatio > 0 ? track.tempoRatio : 1,
+        };
     });
-    const playable = inputs.map((input) => input.durationMs);
+    const playable = inputs.map(stretchedMs);
     const overlapsMs = crossfadeOverlapsMs(playable, opts.requestedOverlapMs);
     return {
         inputs,
@@ -213,7 +228,11 @@ function overlapSeconds(overlapMs: number): string {
 export function buildCrossfadeFilter(inputs: DjInput[], overlapsMs: number[]): string {
     if (inputs.length < 2) throw new Error("Crossfade needs at least two tracks");
     const limited = needsLimiter(inputs);
-    const steps: string[] = inputs.map((input, i) => `[${i}:a]volume=${input.gainDb}dB[g${i}]`);
+    const steps: string[] = inputs.map((input, i) => {
+        const stage = [`volume=${input.gainDb}dB`];
+        if (input.tempoRatio !== 1) stage.push(`atempo=${input.tempoRatio}`);
+        return `[${i}:a]${stage.join(",")}[g${i}]`;
+    });
     let left = "[g0]";
     for (let i = 1; i < inputs.length; i += 1) {
         const last = i === inputs.length - 1;

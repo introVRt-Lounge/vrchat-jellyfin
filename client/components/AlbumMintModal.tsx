@@ -93,6 +93,7 @@ function AlbumMintModal({
   const [extending, setExtending] = useState(false);
   const [visualize, setVisualize] = useState(false);
   const [crossfade, setCrossfade] = useState(false);
+  const [beatmatch, setBeatmatch] = useState(false);
 
   const loadMix = async (seed: string, count: number, cancelled: () => boolean) => {
     if (!previewPath) return;
@@ -129,6 +130,7 @@ function AlbumMintModal({
     setMixCount(20);
     setVisualize(false);
     setCrossfade(false);
+    setBeatmatch(false);
     let cancelled = false;
     fetchUiConfig().then((cfg) => {
       if (cancelled) return;
@@ -171,8 +173,8 @@ function AlbumMintModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(
           previewPath
-            ? { ttlHours, seed: mixSeed, count: mixCount, visualize, crossfade, ...bakeBody }
-            : { ttlHours, visualize, crossfade, ...bakeBody },
+            ? { ttlHours, seed: mixSeed, count: mixCount, visualize, crossfade, beatmatch, ...bakeBody }
+            : { ttlHours, visualize, crossfade, beatmatch, ...bakeBody },
         ),
       });
       let data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
@@ -310,6 +312,17 @@ function AlbumMintModal({
               classNames={{ label: 'text-sm text-gray-200' }}
             >
               DJ join: crossfade tracks into one continuous set
+            </Checkbox>
+          )}
+          {(mixTracks.length || trackCount) > 1 && crossfade && (
+            <Checkbox
+              isSelected={beatmatch}
+              onValueChange={setBeatmatch}
+              size="sm"
+              className="ml-6"
+              classNames={{ label: 'text-sm text-gray-200' }}
+            >
+              Beat-match tempos before the join
             </Checkbox>
           )}
           <Select
