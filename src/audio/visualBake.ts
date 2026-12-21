@@ -2,7 +2,7 @@
  * Optional MilkDrop picture for an existing Listen bake.
  * lumibake wants one WAV plus a playlist of artist|title|album|duration and an
  * optional fifth art column; the GPU baker may be local (LUMIBAKE_BIN) or a LAN
- * studio service (LUMIBAKE_BAKE_URL).
+ * studio service (LUMIBAKE_BAKE_URL) or a ring (LUMIBAKE_BAKE_URLS).
  */
 
 import { spawn } from "child_process";
@@ -69,10 +69,19 @@ export function buildLumibakePlaylist(tracks: PlaylistTrack[], durationsMs: numb
     );
 }
 
+export function bakerUrls(): string[] {
+    const ring = (process.env.LUMIBAKE_BAKE_URLS || "")
+        .split(",")
+        .map((item) => item.trim().replace(/\/$/, ""))
+        .filter(Boolean);
+    if (ring.length) return ring;
+    const single = (process.env.LUMIBAKE_BAKE_URL || "").trim().replace(/\/$/, "");
+    return single ? [single] : [];
+}
+
 export function visualBakerConfigured(): boolean {
     const bin = (process.env.LUMIBAKE_BIN || "").trim();
-    const url = (process.env.LUMIBAKE_BAKE_URL || "").trim();
-    return Boolean(bin || url);
+    return Boolean(bin || bakerUrls().length);
 }
 
 function runProcess(bin: string, args: string[], failLabel: string): Promise<void> {
@@ -144,12 +153,22 @@ async function bakeVisualMp4Local(opts: {
     );
 }
 
+async function bakerHealthy(base: string): Promise<boolean> {
+    try {
+        const response = await fetch(`${base}/healthz`, { signal: AbortSignal.timeout(1500) });
+        return response.ok;
+    } catch {
+        return false;
+    }
+}
+
 async function bakeVisualMp4Remote(opts: {
     audioPath: string;
     playlistPath: string;
     outputPath: string;
+    base: string;
 }): Promise<void> {
-    const base = (process.env.LUMIBAKE_BAKE_URL || "").trim().replace(/\/$/, "");
+    const base = opts.base;
     const token = (process.env.LUMIBAKE_BAKE_TOKEN || "").trim();
     const audio = await readFile(opts.audioPath);
     const playlist = await readFile(opts.playlistPath);
@@ -161,12 +180,12 @@ async function bakeVisualMp4Remote(opts: {
     for (const line of playlist.toString("utf8").split(/\r?\n/)) {
         const art = line.split("|")[4]?.trim();
         if (!art) continue;
-        const base = path.basename(art);
-        if (!base || base === "." || base === ".." || seen.has(base)) continue;
-        seen.add(base);
+        const artName = path.basename(art);
+        if (!artName || artName === "." || artName === ".." || seen.has(artName)) continue;
+        seen.add(artName);
         try {
-            const bytes = await readFile(path.join(playlistDir, base));
-            form.append("art", new Blob([bytes]), base);
+            const bytes = await readFile(path.join(playlistDir, artName));
+            form.append("art", new Blob([bytes]), artName);
         } catch {
             // Missing art leaves the baker on titles alone.
         }
@@ -198,9 +217,23 @@ export async function bakeVisualMp4(opts: {
         await bakeVisualMp4Local(opts);
         return;
     }
-    if ((process.env.LUMIBAKE_BAKE_URL || "").trim()) {
-        await bakeVisualMp4Remote(opts);
-        return;
+    const urls = bakerUrls();
+    if (urls.length) {
+        const errors: string[] = [];
+        for (const base of urls) {
+            if (!(await bakerHealthy(base))) {
+                errors.push(`${base}: unhealthy`);
+                continue;
+            }
+            try {
+                await bakeVisualMp4Remote({ ...opts, base });
+                return;
+            } catch (err) {
+                const detail = err instanceof Error ? err.message : String(err);
+                errors.push(`${base}: ${detail}`);
+            }
+        }
+        throw new Error(`Visualization baker ring failed: ${errors.join("; ")}`);
     }
     throw new Error("Visualization baker is not configured");
 }
