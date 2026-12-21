@@ -60,7 +60,12 @@ import { bakedAudioFilePath, isBakedAudioProxy, isSafeBakedPath } from "../audio
 import { parseAlbumListQuery } from "../jellyfin/albumListQuery";
 import { findReusableBake } from "../audio/bakeReuse";
 import { visualBakerConfigured, wantVisualBake, withVisualBakeKey } from "../audio/visualBake";
-import { crossfadeSecondsFromRequest, withCrossfadeBakeKey } from "../audio/crossfade";
+import {
+    crossfadeSecondsFromRequest,
+    defaultCrossfadeSeconds,
+    withCrossfadeBakeKey,
+} from "../audio/crossfade";
+import { wantBeatmatch, withBeatmatchBakeKey } from "../audio/beatmatch";
 import { existsSync } from "fs";
 import WatchTogetherManager from "../watchTogether/sessionManager";
 import WatchTogetherStore from "../watchTogether/sessionStore";
@@ -308,6 +313,7 @@ app.post("/music/:libraryId/genres/:genre/mix", requireJellyfin, async (req, res
         "Genre Mix",
         wantVisualBake(req.body?.visualize),
         crossfadeSecondsFromRequest(req.body?.crossfade),
+        wantBeatmatch(req.body?.beatmatch),
     );
 });
 
@@ -356,12 +362,18 @@ function reuseOrStartBake(
     label: string,
     visualize = false,
     crossfadeSeconds = 0,
+    beatmatch = false,
 ) {
     if (visualize && !visualBakerConfigured()) {
         res.status(503).json({ error: "Visualization baker is not configured" });
         return;
     }
-    bakeKey = withVisualBakeKey(withCrossfadeBakeKey(bakeKey, crossfadeSeconds), visualize);
+    // Beatmatching only has somewhere to land if the tracks overlap.
+    const overlapSeconds = beatmatch && !crossfadeSeconds ? defaultCrossfadeSeconds() : crossfadeSeconds;
+    bakeKey = withVisualBakeKey(
+        withBeatmatchBakeKey(withCrossfadeBakeKey(bakeKey, overlapSeconds), beatmatch && overlapSeconds > 0),
+        visualize,
+    );
     const reused = findReusableBake(ProxyManager.getProxies(), bakeKey);
     if (reused) {
         res.json({
@@ -403,6 +415,7 @@ app.post("/albums/:albumId/stream", requireJellyfin, async (req, res) => {
         "Album",
         wantVisualBake(req.body?.visualize),
         crossfadeSecondsFromRequest(req.body?.crossfade),
+        wantBeatmatch(req.body?.beatmatch),
     );
 });
 
@@ -446,6 +459,7 @@ app.post("/albums/:albumId/mix", requireJellyfin, async (req, res) => {
         "Instant Mix",
         wantVisualBake(req.body?.visualize),
         crossfadeSecondsFromRequest(req.body?.crossfade),
+        wantBeatmatch(req.body?.beatmatch),
     );
 });
 
@@ -512,6 +526,7 @@ app.post("/listen/cart/stream", requireJellyfin, async (req, res) => {
         "Mix Cart",
         wantVisualBake(req.body?.visualize),
         crossfadeSecondsFromRequest(req.body?.crossfade),
+        wantBeatmatch(req.body?.beatmatch),
     );
 });
 

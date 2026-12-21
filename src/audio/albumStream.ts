@@ -28,6 +28,12 @@ import {
     type DjTrackAnalysis,
 } from "./crossfade";
 import {
+    analyzeTrackTempo,
+    planTempoRatios,
+    stripBeatmatchBakeKey,
+    type TempoEstimate,
+} from "./beatmatch";
+import {
     setAudioJobTracks,
     updateAudioJobProgress,
     type AudioJobRecord,
@@ -157,7 +163,8 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
     if (visual.visualize && !visualBakerConfigured()) {
         throw new Error("Visualization baker is not configured");
     }
-    const fade = stripCrossfadeBakeKey(visual.bakeKey);
+    const beat = stripBeatmatchBakeKey(visual.bakeKey);
+    const fade = stripCrossfadeBakeKey(beat.bakeKey);
     const source = await resolveBakeSource(fade.bakeKey);
     const stages: Array<Pick<AudioJobTrack, "stage" | "percent">> = source.tracks.map(() => ({
         stage: "waiting",
@@ -211,6 +218,7 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
         const coverCache = new Map<string, string>();
         const durationsMs: number[] = [];
         const analysis: DjTrackAnalysis[] = [];
+        const tempos: TempoEstimate[] = [];
         const total = source.tracks.length;
         for (let i = 0; i < total; i++) {
             const track = source.tracks[i];
@@ -288,6 +296,9 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
             trackPaths.push(dest);
             durationsMs.push(durationMs);
             const loudness = fade.crossfadeMs > 0 ? await probeTrackLoudness(dest) : null;
+            if (beat.beatmatch && fade.crossfadeMs > 0) {
+                tempos.push(await analyzeTrackTempo(dest, durationMs));
+            }
             analysis.push({
                 durationMs,
                 headSilenceMs: Math.round(silence.headSilenceSec * 1000),
@@ -314,6 +325,19 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
         );
 
         const outputPath = path.join(bakeRoot, `${job.jobId}.mp4`);
+        const tempoRatios =
+            beat.beatmatch && tempos.length === analysis.length ? planTempoRatios(tempos) : null;
+        if (tempoRatios) {
+            tempoRatios.forEach((match, i) => {
+                analysis[i].tempoRatio = match.ratio;
+            });
+            console.log(
+                `Beatmatch job=${job.jobId} ` +
+                    tempos
+                        .map((tempo, i) => `${tempo.bpm ?? "?"}@${tempo.confidence}->x${tempoRatios[i].ratio}`)
+                        .join(" "),
+            );
+        }
         const plan =
             fade.crossfadeMs > 0 && trackPaths.length > 1
                 ? planDjMix({
@@ -358,7 +382,9 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
             await updateAudioJobProgress(job.jobId, {
                 phase: "join",
                 percent: CROSSFADE_PERCENT_FLOOR,
-                label: `Crossfading ${kept.length} tracks into one set`,
+                label: tempoRatios
+                    ? `Beatmatching and crossfading ${kept.length} tracks into one set`
+                    : `Crossfading ${kept.length} tracks into one set`,
                 current: kept.length,
                 total: source.tracks.length,
             });

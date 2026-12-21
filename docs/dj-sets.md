@@ -17,7 +17,7 @@ order.
 The bake routes take the same option:
 
 ```jsonc
-POST /listen/cart/stream              { "ttlHours": 24, "trackIds": ["..."], "crossfade": true }
+POST /listen/cart/stream              { "ttlHours": 24, "trackIds": ["..."], "crossfade": true, "beatmatch": true }
 POST /albums/:albumId/stream          { "ttlHours": 24, "crossfade": true }
 POST /albums/:albumId/mix             { "ttlHours": 24, "seed": "...", "count": 20, "crossfade": 8 }
 POST /music/:libraryId/genres/:genre/mix  { "ttlHours": 24, "seed": "...", "crossfade": true }
@@ -26,6 +26,9 @@ POST /music/:libraryId/genres/:genre/mix  { "ttlHours": 24, "seed": "...", "cros
 `crossfade: true` takes the operator default overlap; a number sets the overlap
 in seconds (1-20). Anything else bakes hard cuts, exactly as before. Single
 track bakes ignore the flag.
+
+`beatmatch: true` tempo-matches adjacent tracks before the overlap (see below).
+It implies a crossfade, so it works on its own.
 
 ## What the join actually does
 
@@ -48,11 +51,43 @@ cannot be swallowed by the join. The cover art switches at the middle of each
 overlap, while the two tracks are level with each other; the MilkDrop HUD
 playlist gets the same compressed timeline.
 
-Not yet done, and the reason a cross-genre join can still sound abrupt: tempo
-matching and phrase-aligned cue points. That is
-[#142](https://github.com/introVRt-Lounge/vrchat-jellyfin/issues/142) - beat
-grid plus downbeat detection, time-stretch, and mixing on a bar boundary.
-Published work on where to put the switch point:
+## Beat matching
+
+A crossfade between unmatched tempos still sounds like a radio edit, so
+`beatmatch: true` stretches the incoming track onto the tempo already playing
+([#142](https://github.com/introVRt-Lounge/vrchat-jellyfin/issues/142)).
+
+Tempo analysis runs in `src/audio/beatmatch.ts` rather than through librosa or
+madmom, so the image keeps exactly one audio dependency. Per track: decode
+three 30 s windows to mono PCM, take a half-wave-rectified spectral-flux onset
+envelope, then score candidate tempos by autocorrelation under a log-normal
+prior centred on 125 BPM - the classic Ellis estimator. The windows have to
+agree before a track is stretched; a track whose windows disagree, or whose
+periodicity is weak, plays at its own tempo rather than onto a guess.
+
+Matching rules:
+
+- Each incoming track is matched to the tempo currently playing, so the set
+  tempo drifts gradually instead of stacking one large stretch onto track one.
+- Half and double time count as matched, the way a DJ reads the same grid: an
+  85 BPM track sits under a 170 BPM set untouched.
+- Nothing is stretched more than 8%. Past that the track changes character, so
+  it plays unmatched instead.
+- `atempo` does the stretch, so pitch is preserved. A matched track sounds
+  faster, not transposed.
+
+Stretching changes a track's length, so the overlap, cover timing, and set
+length are all computed from the stretched durations.
+
+Verified against a known time-stretch: re-analysing a track pushed through
+`atempo=1.05` reads its tempo back 1.05x higher, within 1.2%. End to end, with
+a 99.5 BPM track into a 107.8 BPM one, the rendered incoming track measures
+99.5 BPM with beatmatch on and 107.8 BPM with it off.
+
+Still open, and the reason a cross-genre join can still sound abrupt: phrase
+and downbeat alignment, so the switch lands on a bar boundary rather than
+wherever the overlap happens to start. That needs a stronger beat tracker than
+an autocorrelation peak. Published work on where to put the switch point:
 [Automatic Detection of Cue Points for DJ Mixing](https://arxiv.org/pdf/2007.08411)
 and [Cue Point Estimation using Object Detection](https://arxiv.org/pdf/2407.06823).
 
@@ -60,8 +95,9 @@ and [Cue Point Estimation using Object Detection](https://arxiv.org/pdf/2407.068
 
 The bake key carries the overlap (`mix5:<album>:<seed>:<count>:xf6`), so a DJ
 join never reuses a hard-cut bake of the same tracks, and two different
-overlaps stay separate capability URLs. The visual suffix composes on top
-(`...:xf6:viz2`).
+overlaps stay separate capability URLs. Beat matching adds `:bm1` and the
+visual suffix composes on top (`...:xf6:bm1:viz2`). The bake job unwraps them
+in that order.
 
 ## Operator env
 
@@ -69,6 +105,9 @@ overlaps stay separate capability URLs. The visual suffix composes on top
 |---|---|---|
 | `CROSSFADE_SECONDS` | `6` | Overlap used by `crossfade: true` (clamped 1-20) |
 | `DJ_TARGET_LUFS` | `-14` | Auto gain target (accepted range -30 to -5) |
+
+Beat matching adds about 0.6 s per track of tempo analysis on top of the
+loudness probe.
 
 ## Bake time
 
