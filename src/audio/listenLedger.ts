@@ -30,6 +30,8 @@ export type LedgerTrack = {
 
 export type LedgerEntry = {
     id: string;
+    /** Operator-given name: "sleep", "afterparty", "last Friday". */
+    name?: string | null;
     bakeKey: string;
     kind: "cart" | "album-radio" | "genre-radio" | "album" | "track";
     label: string;
@@ -49,6 +51,42 @@ export type LedgerEntry = {
 
 /** Enough history to answer "what did I play on Friday" without unbounded growth. */
 export const LEDGER_MAX_ENTRIES = 200;
+
+export const SET_NAME_MAX = 60;
+
+/** A name is what turns a pressing into a set you keep; blank clears it. */
+export function normalizeSetName(value: unknown): string | null {
+    const name = typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
+    if (!name) return null;
+    return name.slice(0, SET_NAME_MAX);
+}
+
+export function isNamedSet(entry: LedgerEntry): boolean {
+    return typeof entry.name === "string" && entry.name.trim().length > 0;
+}
+
+/**
+ * Pruning keeps the newest unnamed pressings, and keeps every named set.
+ * Naming a set is the act of saying "keep this", so history rolling over must
+ * never quietly discard one.
+ */
+export function pruneEntries(entries: LedgerEntry[], max = LEDGER_MAX_ENTRIES): LedgerEntry[] {
+    const byNewest = entries
+        .slice()
+        .sort((a, b) => new Date(b.pressedAt).getTime() - new Date(a.pressedAt).getTime());
+    const kept: LedgerEntry[] = [];
+    let unnamed = 0;
+    for (const entry of byNewest) {
+        if (isNamedSet(entry)) {
+            kept.push(entry);
+            continue;
+        }
+        if (unnamed >= max) continue;
+        unnamed += 1;
+        kept.push(entry);
+    }
+    return kept;
+}
 
 export function ledgerStorePath(): string {
     const configured = (process.env.LISTEN_LEDGER_PATH || "").trim();
@@ -147,7 +185,7 @@ let loaded = false;
 
 async function persist(): Promise<void> {
     const storePath = ledgerStorePath();
-    const rows = recentEntries([...entries.values()], LEDGER_MAX_ENTRIES);
+    const rows = pruneEntries([...entries.values()], LEDGER_MAX_ENTRIES);
     entries.clear();
     for (const row of rows) entries.set(row.id, row);
     await mkdir(path.dirname(storePath), { recursive: true });
@@ -188,8 +226,22 @@ export async function markRevoked(proxyId: string): Promise<void> {
     if (touched) await persist().catch((err) => console.warn("Listen ledger write failed:", err));
 }
 
-export function listPressings(limit = 20, now: Date = new Date()): LedgerEntry[] {
-    return withDerivedStatus(recentEntries([...entries.values()], limit), now);
+export function listPressings(
+    limit = 20,
+    now: Date = new Date(),
+    opts: { namedOnly?: boolean } = {},
+): LedgerEntry[] {
+    const rows = [...entries.values()].filter((entry) => !opts.namedOnly || isNamedSet(entry));
+    return withDerivedStatus(recentEntries(rows, limit), now);
+}
+
+/** Name a pressing, or clear the name to let it age out of history again. */
+export async function namePressing(id: string, name: unknown): Promise<LedgerEntry | null> {
+    const entry = entries.get(id);
+    if (!entry) return null;
+    entry.name = normalizeSetName(name);
+    await persist().catch((err) => console.warn("Listen ledger write failed:", err));
+    return entry;
 }
 
 /** The live pressing for a bake key, if the ledger knows one. */
