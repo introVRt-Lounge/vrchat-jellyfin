@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { useParams, useNavigate, useLocation } from 'react-router-dom';
+import React, { useCallback, useEffect, useState } from 'react';
+import { useParams, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { Input, Card, CardBody, Button, Select, SelectItem } from '@heroui/react';
 import { MagnifyingGlassIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import { formatRuntime } from '../formatRuntime';
@@ -46,7 +46,34 @@ function ListenLibraryPage() {
   const [loading, setLoading] = useState(true);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState('');
+
+  /**
+   * The search lives in the URL, not in component state. Held in state it was
+   * lost the moment you opened an album, so Back landed on a blank library page
+   * and you had to search again. In the URL, Back restores exactly what you
+   * were looking at.
+   */
+  const [searchParams, setSearchParams] = useSearchParams();
+  const searchQuery = searchParams.get('q') ?? '';
+  const setSearchQuery = useCallback(
+    (value: string) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (value) next.set('q', value);
+          else next.delete('q');
+          // The cart arrives as ?cart= and is consumed on mount; never re-add it.
+          next.delete('cart');
+          return next;
+        },
+        // Replace, never push: a history entry per keystroke would make Back
+        // walk backwards through the word one letter at a time. Carry the
+        // route state along, or typing would drop the library name.
+        { replace: true, state: location.state },
+      );
+    },
+    [setSearchParams, location.state],
+  );
   const [albumRequestsEnabled, setAlbumRequestsEnabled] = useState(false);
   const [youtubePasteEnabled, setYoutubePasteEnabled] = useState(true);
   const [genres, setGenres] = useState<string[]>([]);

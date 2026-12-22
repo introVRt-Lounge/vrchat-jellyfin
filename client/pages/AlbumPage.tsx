@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Button, Card, CardBody } from '@heroui/react';
 import AlbumMintModal from '../components/AlbumMintModal';
 import MixCartPanel from '../components/MixCartPanel';
@@ -29,7 +29,17 @@ type AlbumDetails = {
 function AlbumPage() {
   const { albumId } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const cart = useMixCart();
+
+  /**
+   * Step back one place, not out of the app. On a pasted or bookmarked album
+   * link there is no history to step into, so fall back to the Listen root.
+   */
+  const goBack = () => {
+    if (location.key === 'default') navigate('/listen');
+    else navigate(-1);
+  };
   const [details, setDetails] = useState<AlbumDetails | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -88,7 +98,7 @@ function AlbumPage() {
 
   return (
     <div className="p-4 sm:p-8 max-w-3xl mx-auto">
-      <Button variant="ghost" className="mb-4" onPress={() => navigate(-1)}>
+      <Button variant="ghost" className="mb-4" onPress={goBack}>
         ← Back
       </Button>
       <div className="flex flex-col sm:flex-row gap-6 mb-8">
