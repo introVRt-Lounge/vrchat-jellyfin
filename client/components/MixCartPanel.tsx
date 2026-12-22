@@ -4,7 +4,7 @@
  * A bake is a print job, not a playlist - the order is free to rearrange until
  * one moment, then frozen, public, and expiring. So the editor leads with a
  * proof: cue times, the art as it will appear in-world, and whether this exact
- * order has already been pressed.
+ * order has already been recorded.
  */
 
 import React, { useEffect, useState } from 'react';
@@ -39,7 +39,7 @@ import AlbumMintModal from './AlbumMintModal';
 type ReuseState = {
   reused: boolean;
   proxyId?: string;
-  pressedAt?: string;
+  recordedAt?: string;
   expiresAt?: string;
 };
 
@@ -71,7 +71,7 @@ function MixCartPanel() {
   const ids = cart.tracks.map((track) => track.itemId);
   const idKey = ids.join(',');
 
-  // Answer "already pressed?" before the press button, not after it.
+  // Answer "already recorded?" before the record button, not after it.
   useEffect(() => {
     if (!editorOpen || !idKey) {
       setReuse(null);
@@ -157,7 +157,7 @@ function MixCartPanel() {
             </Button>
           )}
           <Button size="sm" color="primary" onPress={() => setEditorOpen(true)}>
-            Review &amp; press
+            Review &amp; record
           </Button>
         </div>
       </aside>
@@ -165,7 +165,7 @@ function MixCartPanel() {
       <Modal isOpen={editorOpen} onClose={() => setEditorOpen(false)} size="3xl" scrollBehavior="inside">
         <ModalContent>
           <ModalHeader className="flex-col items-start gap-1">
-            <span>Review &amp; press</span>
+            <span>Review &amp; record</span>
             <span className="text-sm font-normal text-gray-400" data-testid="mix-cart-cue-summary">
               {summary}
               {' · '}
@@ -178,7 +178,7 @@ function MixCartPanel() {
             {reuse?.reused && reuse.expiresAt && (
               <div className="rounded border border-green-800 bg-green-950/40 p-3" role="status">
                 <p className="text-sm text-green-200">
-                  Already pressed{reuse.pressedAt ? ` on ${dayAndTime(reuse.pressedAt)}` : ''}. Link
+                  Already recorded{reuse.recordedAt ? ` on ${dayAndTime(reuse.recordedAt)}` : ''}. Link
                   works until {dayAndTime(reuse.expiresAt)}.
                 </p>
                 <Button className="mt-2" size="sm" color="success" onPress={useExistingLink}>
@@ -190,7 +190,7 @@ function MixCartPanel() {
             {cart.isOverRuntime && (
               <p className="text-sm text-amber-300" role="alert">
                 This set runs {totalLabel}, past the {formatSpanMs(CART_MAX_RUNTIME_MS)} ceiling for
-                one bake. Trim it before pressing.
+                one bake. Trim it before recording.
               </p>
             )}
 
@@ -313,7 +313,7 @@ function MixCartPanel() {
             </ol>
 
             <p className="text-xs text-gray-500">
-              Reorder as much as you like now. Once pressed, the order cannot change - changing
+              Reorder as much as you like now. Once recorded, the order cannot change - changing
               anything makes a new tape with a new link, and this draft stays editable.
             </p>
           </ModalBody>
@@ -339,7 +339,7 @@ function MixCartPanel() {
                 setBakeOpen(true);
               }}
             >
-              Press this tape
+              Record this tape
             </Button>
           </ModalFooter>
         </ModalContent>
@@ -352,7 +352,7 @@ function MixCartPanel() {
         albumName="Mix cart"
         trackCount={cart.count}
         streamPath="/listen/cart/stream"
-        heading="Press this tape"
+        heading="Record this tape"
         bakeBody={{ trackIds: ids }}
         initialTracks={cart.tracks.map((track) => ({
           itemId: track.itemId,

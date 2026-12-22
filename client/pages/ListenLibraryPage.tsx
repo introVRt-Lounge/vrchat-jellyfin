@@ -11,7 +11,7 @@ import AlbumWantShelf from '../components/AlbumWantShelf';
 import YoutubeListenPanel from '../components/YoutubeListenPanel';
 import MixCartPanel from '../components/MixCartPanel';
 import MixCartPastePanel from '../components/MixCartPastePanel';
-import RecentPressingsShelf from '../components/RecentPressingsShelf';
+import RecentTapesShelf from '../components/RecentTapesShelf';
 import { useMixCart } from '../MixCartContext';
 import { fetchJsonWithRetry } from '../../src/httpRetry';
 
@@ -386,7 +386,7 @@ function ListenLibraryPage() {
         <YoutubeListenPanel seedQuery={searchQuery} />
       )}
 
-      <RecentPressingsShelf />
+      <RecentTapesShelf />
 
       {albumRequestsEnabled && (
         <>

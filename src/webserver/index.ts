@@ -60,12 +60,12 @@ import { bakedAudioFilePath, isBakedAudioProxy, isSafeBakedPath } from "../audio
 import { parseAlbumListQuery } from "../jellyfin/albumListQuery";
 import { composeBakeKey, findReusableBake } from "../audio/bakeReuse";
 import {
-    findPressingByKey,
-    listPressings,
+    findTapeByKey,
+    listTapes,
     loadLedger,
     markRevoked,
-    namePressing,
-    recordPressing,
+    nameTape,
+    recordTape,
 } from "../audio/listenLedger";
 import { visualBakerConfigured, wantVisualBake, withVisualBakeKey } from "../audio/visualBake";
 import {
@@ -556,11 +556,11 @@ app.get("/listen/cart/reuse", requireJellyfin, (req, res) => {
     }
     // Liveness comes from the capability record either way, so the banner and
     // the ledger cannot disagree; the ledger only adds what it remembers.
-    const remembered = findPressingByKey(bakeKey);
+    const remembered = findTapeByKey(bakeKey);
     res.json({
         reused: true,
         proxyId: reused.id,
-        pressedAt: reused.createdAt.toISOString(),
+        recordedAt: reused.createdAt.toISOString(),
         expiresAt: reused.expiresAt(ProxyManager.PROXY_TIMEOUT).toISOString(),
         label: remembered?.label ?? null,
         skipped: remembered?.skipped ?? [],
@@ -571,7 +571,7 @@ app.get("/listen/cart/reuse", requireJellyfin, (req, res) => {
 app.get("/listen/ledger/recent", (req, res) => {
     const limit = Number(req.query.limit);
     res.json({
-        pressings: listPressings(
+        tapes: listTapes(
             Number.isFinite(limit) ? Math.min(50, Math.max(1, limit)) : 20,
             new Date(),
             { namedOnly: req.query.named === "true" },
@@ -580,13 +580,13 @@ app.get("/listen/ledger/recent", (req, res) => {
 });
 
 /**
- * Name a pressing to keep it: a named set is exempt from history pruning, and
- * recalling one presses the same order through the ordinary bake path.
+ * Name a tape to keep it: a named set is exempt from history pruning, and
+ * recalling one records the same order through the ordinary bake path.
  */
 app.post("/listen/ledger/:id/name", async (req, res) => {
-    const entry = await namePressing(req.params.id, req.body?.name);
+    const entry = await nameTape(req.params.id, req.body?.name);
     if (!entry) {
-        res.status(404).json({ error: "That pressing is no longer in the ledger" });
+        res.status(404).json({ error: "That tape is no longer in the ledger" });
         return;
     }
     res.json({ id: entry.id, name: entry.name ?? null });
@@ -1009,7 +1009,7 @@ const audioJobStorePath = path.join(
 configureAudioJobs({
     storePath: audioJobStorePath,
     runner: runAlbumBakeJob,
-    recorder: recordPressing,
+    recorder: recordTape,
 });
 void loadLedger();
 void loadAudioJobs();

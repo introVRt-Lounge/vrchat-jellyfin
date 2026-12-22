@@ -431,7 +431,7 @@ function AlbumMintModal({
           {/* A dropped track used to be a per-track stage that scrolled past. State the delta. */}
           {generatedUrl && skipped.length > 0 && (
             <p className="text-sm text-amber-300" role="status">
-              Pressed without {skipped.map((track) => `"${track.name || 'Untitled'}"`).join(', ')} —{' '}
+              Recorded without {skipped.map((track) => `"${track.name || 'Untitled'}"`).join(', ')} —{' '}
               {skipped.length === 1 ? 'it was' : 'they were'} silence. This tape has{' '}
               {mixTracks.length - skipped.length} of {mixTracks.length} tracks.
             </p>
@@ -467,7 +467,7 @@ function AlbumMintModal({
               )}
               {revoked && (
                 <p className="text-xs text-red-300 mt-1" role="status">
-                  Link killed. The file is gone; press again to make a new one.
+                  Link killed. The file is gone; record it again to make a new one.
                 </p>
               )}
             </div>
