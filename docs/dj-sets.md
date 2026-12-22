@@ -152,15 +152,43 @@ DJ order job=... order 155.16->228.25 3:D#major@105 4:A#major@134.463 2:Aminor@1
 `reorder: false` plays the operator's order exactly, clashes and all, and gets
 its own bake key (`...:cm1:ro0`) so the two stay separate capability URLs.
 
-Still open: a bass swap through the transition.
+## Bass swap
+
+Two basslines playing across each other is mud, which is why a DJ hands the low
+end over in one move rather than fading it. A continuous mix does the same.
+
+The render splits each track at 180 Hz with a fourth-order crossover and runs
+two parallel chains:
+
+- **Highs** cross equal-power (`acrossfade` with `qsin`), as before.
+- **Lows** cross at unity (`c1=nofade:c2=nofade`), because a per-track gain
+  window already decides which single track owns them. The low end therefore
+  never doubles and never dips.
+
+Each track owns the low end from the middle of the transition it came in on to
+the middle of the transition it leaves on, with a 0.35 s move at each edge. The
+first track owns them from the start and the last never gives them up.
+
+The window is a per-frame `volume` expression rather than a runtime command.
+`asendcmd` can only target a filter by class in this ffmpeg - naming an instance
+is accepted and then silently ignored - so one command would have swapped every
+track in the graph at once.
+
+Measured on a render where each track carries its own test tone, the outgoing
+bassline drops and the incoming one arrives together at the hand-over, while a
+plain fade keeps both. Absolute separation in that measurement is limited to
+about 12 dB by the probe's own bandpass skirt, not by the mix.
+
+A continuous mix is therefore `:cm2`; `:cm1` bakes from before the swap are
+still recognised so existing capability URLs keep playing.
 
 ## Caching
 
 The bake key carries the overlap (`mix5:<album>:<seed>:<count>:xf6`), so a DJ
 join never reuses a hard-cut bake of the same tracks, and two different
 overlaps stay separate capability URLs. Beat matching adds `:bm1`, a
-continuous mix adds `:cm1`, a kept running order adds `:ro0`, and the visual
-suffix composes on top (`...:xf6:bm1:cm1:ro0:viz2`). `composeBakeKey` builds
+continuous mix adds `:cm2`, a kept running order adds `:ro0`, and the visual
+suffix composes on top (`...:xf6:bm1:cm2:ro0:viz2`). `composeBakeKey` builds
 that order and the bake job unwraps it in reverse.
 
 ## Operator env
@@ -180,6 +208,9 @@ pip install --no-build-isolation git+https://github.com/CPJKU/madmom.git
 pip install librosa soundfile
 DJ_ANALYZE_TOKEN=... python3 scripts/dj-analyze-server.py
 ```
+
+It binds 8768 by default, deliberately clear of the lumibake visual baker on
+8766 so one host can carry both.
 
 It caches by content hash, which is what makes a 20-track set viable: the first
 analysis of a track costs about a minute, every later one is instant. Without an

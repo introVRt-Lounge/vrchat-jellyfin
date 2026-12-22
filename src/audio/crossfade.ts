@@ -42,6 +42,14 @@ const MIN_OVERLAP_MS = 1;
 /** Never cue-trim a track down to a stub. */
 const MIN_TRIMMED_MS = 1000;
 
+/**
+ * Bass swap crossover. A DJ hands the low end over in one move rather than
+ * letting two basslines fade across each other, which is mud.
+ */
+export const BASS_CROSSOVER_HZ = 180;
+/** How long the low end takes to change hands. */
+const BASS_SWAP_RAMP_SEC = 0.35;
+
 export function defaultCrossfadeSeconds(): number {
     const raw = parseInt(process.env.CROSSFADE_SECONDS || "", 10);
     if (!Number.isFinite(raw)) return CROSSFADE_DEFAULT_SECONDS;
@@ -253,26 +261,104 @@ function overlapSeconds(overlapMs: number): string {
     return String(Math.round(sec * 1000) / 1000);
 }
 
+/**
+ * Window in which this track owns the low end, in its own post-stretch time.
+ * The hand-over sits at the middle of each transition, which is where a DJ
+ * moves the LOW knob.
+ */
+export function bassWindowSec(
+    inputs: DjInput[],
+    overlapsMs: number[],
+    index: number,
+): { fromSec: number | null; toSec: number | null } {
+    const incoming = index > 0 ? (overlapsMs[index - 1] || 0) / 2000 : null;
+    const outgoing =
+        index < inputs.length - 1
+            ? stretchedMs(inputs[index]) / 1000 - (overlapsMs[index] || 0) / 2000
+            : null;
+    return { fromSec: incoming, toSec: outgoing };
+}
+
+/**
+ * Gain expression for one track's low band. `volume` evaluates it per frame, so
+ * no runtime commands are needed - and command targeting by filter instance is
+ * silently ignored by this ffmpeg anyway, which would have made every track
+ * swap at once.
+ */
+export function bassGainExpression(window: { fromSec: number | null; toSec: number | null }): string {
+    const ramp = BASS_SWAP_RAMP_SEC;
+    const factors: string[] = [];
+    if (window.fromSec != null) {
+        factors.push(`min(1,max(0,(t-${window.fromSec.toFixed(3)})/${ramp}))`);
+    }
+    if (window.toSec != null) {
+        factors.push(`min(1,max(0,(${window.toSec.toFixed(3)}-t)/${ramp}))`);
+    }
+    return factors.length ? factors.join("*") : "1";
+}
+
 /** Chained equal-power crossfades; `qsin` keeps the join from dipping in level. */
-export function buildCrossfadeFilter(inputs: DjInput[], overlapsMs: number[]): string {
+export function buildCrossfadeFilter(
+    inputs: DjInput[],
+    overlapsMs: number[],
+    opts: { bassSwap?: boolean } = {},
+): string {
     if (inputs.length < 2) throw new Error("Crossfade needs at least two tracks");
     const limited = needsLimiter(inputs);
-    const steps: string[] = inputs.map((input, i) => {
+    const sumLabel = limited ? "[sum]" : "[mix]";
+    const steps: string[] = [];
+
+    const prepare = (input: DjInput, i: number): string[] => {
         const stage = [`volume=${input.gainDb}dB`];
         // Rubber Band over atempo: it is the stretcher DJ software uses, and the
         // bundled ffmpeg already carries the filter.
         if (input.tempoRatio !== 1) stage.push(`rubberband=tempo=${input.tempoRatio}`);
-        return `[${i}:a]${stage.join(",")}[g${i}]`;
-    });
-    let left = "[g0]";
-    for (let i = 1; i < inputs.length; i += 1) {
-        const last = i === inputs.length - 1;
-        const label = last ? (limited ? "[sum]" : "[mix]") : `[xf${i}]`;
-        steps.push(
-            `${left}[g${i}]acrossfade=d=${overlapSeconds(overlapsMs[i - 1])}:c1=qsin:c2=qsin${label}`,
-        );
-        left = label;
+        return stage;
+    };
+
+    if (!opts.bassSwap) {
+        inputs.forEach((input, i) => {
+            steps.push(`[${i}:a]${prepare(input, i).join(",")}[g${i}]`);
+        });
+        let left = "[g0]";
+        for (let i = 1; i < inputs.length; i += 1) {
+            const label = i === inputs.length - 1 ? sumLabel : `[xf${i}]`;
+            steps.push(
+                `${left}[g${i}]acrossfade=d=${overlapSeconds(overlapsMs[i - 1])}:c1=qsin:c2=qsin${label}`,
+            );
+            left = label;
+        }
+    } else {
+        // Two parallel chains. The highs cross equal-power; the lows cross at
+        // unity (`nofade`) because the per-track window already decides which
+        // single track owns them, so the low end never doubles or dips.
+        const crossover = `${BASS_CROSSOVER_HZ}`;
+        inputs.forEach((input, i) => {
+            steps.push(`[${i}:a]${prepare(input, i).join(",")},asplit=2[hiRaw${i}][loRaw${i}]`);
+            steps.push(
+                `[hiRaw${i}]highpass=f=${crossover}:poles=2,highpass=f=${crossover}:poles=2[hi${i}]`,
+            );
+            const expression = bassGainExpression(bassWindowSec(inputs, overlapsMs, i));
+            steps.push(
+                `[loRaw${i}]lowpass=f=${crossover}:poles=2,lowpass=f=${crossover}:poles=2,` +
+                    `volume=volume='${expression}':eval=frame[lo${i}]`,
+            );
+        });
+        let high = "[hi0]";
+        let low = "[lo0]";
+        for (let i = 1; i < inputs.length; i += 1) {
+            const last = i === inputs.length - 1;
+            const highLabel = last ? "[hiMix]" : `[hx${i}]`;
+            const lowLabel = last ? "[loMix]" : `[lx${i}]`;
+            const d = overlapSeconds(overlapsMs[i - 1]);
+            steps.push(`${high}[hi${i}]acrossfade=d=${d}:c1=qsin:c2=qsin${highLabel}`);
+            steps.push(`${low}[lo${i}]acrossfade=d=${d}:c1=nofade:c2=nofade${lowLabel}`);
+            high = highLabel;
+            low = lowLabel;
+        }
+        steps.push(`${high}${low}amix=inputs=2:normalize=0${sumLabel}`);
     }
+
     if (limited) {
         steps.push(
             `[sum]alimiter=limit=${truePeakLimit()}:attack=5:release=50:level=0[mix]`,
@@ -289,6 +375,7 @@ export function buildCrossfadeAudioArgs(opts: {
     trackPaths: string[];
     plan: DjMixPlan;
     outputPath: string;
+    bassSwap?: boolean;
 }): string[] {
     if (opts.trackPaths.length !== opts.plan.inputs.length) {
         throw new Error("Crossfade plan does not match the track list");
@@ -303,7 +390,7 @@ export function buildCrossfadeAudioArgs(opts: {
         "-y",
         ...inputs,
         "-filter_complex",
-        buildCrossfadeFilter(opts.plan.inputs, opts.plan.overlapsMs),
+        buildCrossfadeFilter(opts.plan.inputs, opts.plan.overlapsMs, { bassSwap: opts.bassSwap }),
         "-map",
         "[mix]",
         "-ac",
@@ -359,6 +446,7 @@ export async function crossfadeTrackWavs(opts: {
     trackPaths: string[];
     plan: DjMixPlan;
     outputPath: string;
+    bassSwap?: boolean;
     onProgress?: CrossfadeProgressFn;
 }): Promise<void> {
     if (opts.trackPaths.length < 2) throw new Error("Crossfade needs at least two tracks");
@@ -367,6 +455,7 @@ export async function crossfadeTrackWavs(opts: {
             trackPaths: opts.trackPaths,
             plan: opts.plan,
             outputPath: opts.outputPath,
+            bassSwap: opts.bassSwap,
         }),
         opts.onProgress,
     );

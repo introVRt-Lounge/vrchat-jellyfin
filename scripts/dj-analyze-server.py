@@ -16,7 +16,7 @@ to recover it; this service returns the raw grid and leaves that to them.
 
 Env:
     DJ_ANALYZE_HOST     bind address            (default 0.0.0.0)
-    DJ_ANALYZE_PORT     bind port               (default 8766)
+    DJ_ANALYZE_PORT     bind port               (default 8768)
     DJ_ANALYZE_TOKEN    shared bearer token
     DJ_ANALYZE_CACHE    cache directory         (default /tmp/dj-analyze-cache)
 """
@@ -45,7 +45,9 @@ def env(name: str, fallback: str = "") -> str:
 
 
 HOST = env("DJ_ANALYZE_HOST", "0.0.0.0")
-PORT = int(env("DJ_ANALYZE_PORT", "8766") or "8766")
+# 8766 belongs to the lumibake visual baker; keeping them apart means both can
+# run on one host.
+PORT = int(env("DJ_ANALYZE_PORT", "8768") or "8768")
 TOKEN = env("DJ_ANALYZE_TOKEN")
 CACHE = Path(env("DJ_ANALYZE_CACHE", "/tmp/dj-analyze-cache"))
 BEATS_PER_BAR = 4
