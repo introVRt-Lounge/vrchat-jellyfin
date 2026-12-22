@@ -17,10 +17,12 @@ import {
     gridTimeSec,
     keysCompatible,
     stretchRate,
+
     type BeatGrid,
     type DjCuePoints,
     type DjTrackReport,
 } from "./djAnalyze";
+import { keyScore } from "./djSetOrder";
 
 export type DjSetTrack = {
     /** Cue-in offset in source time, before any stretch. */
@@ -36,6 +38,12 @@ export type DjSetJoin = {
     overlapMs: number;
     /** True when both tracks sit on the same or an adjacent Camelot position. */
     keysCompatible: boolean;
+    /**
+     * True when the two keys are more than a lift apart. Two steps round the
+     * wheel is the recognised energy-boost move rather than a clash, so only a
+     * genuine clash is worth flagging in the log.
+     */
+    keysClash: boolean;
 };
 
 export type DjSetRow = {
@@ -80,7 +88,7 @@ export function planDjSet(
         const report = reports[i];
         if (!report || report.beats.length < transitionBeats * 2) {
             rows.push({ track: null, cues: null, grid: null, playedBpm: null, key: report?.key ?? "" });
-            if (i < last) joins.push({ overlapMs: 0, keysCompatible: false });
+            if (i < last) joins.push({ overlapMs: 0, keysCompatible: false, keysClash: false });
             playingPeriodSec = null;
             continue;
         }
@@ -94,7 +102,7 @@ export function planDjSet(
         const entryGrid = (cues ? fitBeatGrid(report.beats, { around: cues.cueInBeat }) : grid) || grid;
         if (!grid || !entryGrid) {
             rows.push({ track: null, cues, grid: null, playedBpm: null, key: report.key });
-            if (i < last) joins.push({ overlapMs: 0, keysCompatible: false });
+            if (i < last) joins.push({ overlapMs: 0, keysCompatible: false, keysClash: false });
             playingPeriodSec = null;
             continue;
         }
@@ -135,6 +143,7 @@ export function planDjSet(
             joins.push({
                 overlapMs: Math.round(overlapSec * 1000),
                 keysCompatible: keysCompatible(report.key, next?.key),
+                keysClash: keyScore(report.key, next?.key ?? null) === 0,
             });
         }
         playingPeriodSec = entryGrid.periodSec / tempoRatio;
@@ -149,11 +158,10 @@ export function describeDjSet(plan: DjSetPlan): string {
         .map((row, i) => {
             if (!row.track) return `${i + 1}:none`;
             if (!row.cues) {
-                const note = plan.joins[i] && !plan.joins[i].keysCompatible ? "!key" : "";
+                const note = plan.joins[i]?.keysClash ? "!key" : "";
                 return `${i + 1}:@${row.playedBpm}bpm${row.track.tempoRatio === 1 ? "" : `x${row.track.tempoRatio}`}${note}`;
             }
-            const join = plan.joins[i];
-            const keyNote = join ? (join.keysCompatible ? "" : "!key") : "";
+            const keyNote = plan.joins[i]?.keysClash ? "!key" : "";
             return (
                 `${i + 1}:${Math.round(row.track.cueInMs / 1000)}-` +
                 `${Math.round((row.track.cueInMs + row.track.playMs) / 1000)}s` +

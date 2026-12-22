@@ -105,6 +105,7 @@ function AlbumMintModal({
   const [crossfade, setCrossfade] = useState(false);
   const [beatmatch, setBeatmatch] = useState(false);
   const [continuous, setContinuous] = useState(false);
+  const [reorder, setReorder] = useState(true);
   const [proxyId, setProxyId] = useState('');
   const [revoking, setRevoking] = useState(false);
   const [revoked, setRevoked] = useState(false);
@@ -175,6 +176,7 @@ function AlbumMintModal({
     setCrossfade(false);
     setBeatmatch(false);
     setContinuous(false);
+    setReorder(true);
     setProxyId('');
     setRevoked(false);
     let cancelled = false;
@@ -219,8 +221,8 @@ function AlbumMintModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(
           previewPath
-            ? { ttlHours, seed: mixSeed, count: mixCount, visualize, crossfade, beatmatch, continuous, ...bakeBody }
-            : { ttlHours, visualize, crossfade, beatmatch, continuous, ...bakeBody },
+            ? { ttlHours, seed: mixSeed, count: mixCount, visualize, crossfade, beatmatch, continuous, reorder, ...bakeBody }
+            : { ttlHours, visualize, crossfade, beatmatch, continuous, reorder, ...bakeBody },
         ),
       });
       let data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
@@ -381,6 +383,17 @@ function AlbumMintModal({
               classNames={{ label: 'text-sm text-gray-200' }}
             >
               Continuous mix: cut intros and outros, switch on a phrase
+            </Checkbox>
+          )}
+          {(mixTracks.length || trackCount) > 2 && crossfade && continuous && (
+            <Checkbox
+              isSelected={reorder}
+              onValueChange={setReorder}
+              size="sm"
+              className="ml-12"
+              classNames={{ label: 'text-sm text-gray-200' }}
+            >
+              Let the mix choose the running order from key and tempo
             </Checkbox>
           )}
           <Select

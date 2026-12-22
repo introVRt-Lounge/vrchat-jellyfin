@@ -37,6 +37,13 @@ import {
 } from "./djAnalyze";
 import { describeDjSet, planDjSet } from "./djSetPlan";
 import {
+    chooseSetOrder,
+    describeSetOrder,
+    stripSetOrderBakeKey,
+    type OrderableTrack,
+} from "./djSetOrder";
+import { fitBeatGrid } from "./djAnalyze";
+import {
     setAudioJobTracks,
     updateAudioJobProgress,
     type AudioJobRecord,
@@ -166,7 +173,8 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
     if (visual.visualize && !visualBakerConfigured()) {
         throw new Error("Visualization baker is not configured");
     }
-    const continuous = stripContinuousBakeKey(visual.bakeKey);
+    const running = stripSetOrderBakeKey(visual.bakeKey);
+    const continuous = stripContinuousBakeKey(running.bakeKey);
     const beat = stripBeatmatchBakeKey(continuous.bakeKey);
     const fade = stripCrossfadeBakeKey(beat.bakeKey);
     const wantsAnalysis = (beat.beatmatch || continuous.continuous) && fade.crossfadeMs > 0;
@@ -347,6 +355,55 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
         );
 
         const outputPath = path.join(bakeRoot, `${job.jobId}.mp4`);
+        // Arrange the running order before planning the joins: the analysis knows
+        // which pairs mix, so a clashing selection gets rearranged rather than
+        // played as handed and flagged afterwards.
+        if (
+            continuous.continuous &&
+            !running.keepOrder &&
+            reports.length === analysis.length &&
+            analysis.length > 2
+        ) {
+            const orderable: OrderableTrack[] = analysis.map((row, i) => {
+                const grid = reports[i] ? fitBeatGrid(reports[i]!.beats) : null;
+                return {
+                    bpm: grid ? Math.round(grid.bpm * 1000) / 1000 : null,
+                    key: reports[i]?.key ?? null,
+                    loudnessLufs: row.integratedLufs ?? null,
+                    artist: kept[i]?.artist ?? null,
+                    name: kept[i]?.name ?? null,
+                };
+            });
+            const chosen = chooseSetOrder(orderable);
+            console.log(`DJ order job=${job.jobId} ${describeSetOrder(orderable, chosen)}`);
+            if (chosen.changed) {
+                const take = <T>(rows: T[]): T[] => chosen.order.map((at) => rows[at]);
+                const reordered = {
+                    kept: take(kept),
+                    keptSourceIndexes: take(keptSourceIndexes),
+                    trackPaths: take(trackPaths),
+                    durationsMs: take(durationsMs),
+                    analysis: take(analysis),
+                    reports: take(reports),
+                    // Covers only exist on the per-track and visual paths.
+                    imagePaths: imagePaths.length === analysis.length ? take(imagePaths) : imagePaths,
+                };
+                kept.splice(0, kept.length, ...reordered.kept);
+                keptSourceIndexes.splice(0, keptSourceIndexes.length, ...reordered.keptSourceIndexes);
+                trackPaths.splice(0, trackPaths.length, ...reordered.trackPaths);
+                durationsMs.splice(0, durationsMs.length, ...reordered.durationsMs);
+                analysis.splice(0, analysis.length, ...reordered.analysis);
+                reports.splice(0, reports.length, ...reordered.reports);
+                imagePaths.splice(0, imagePaths.length, ...reordered.imagePaths);
+                await setAudioJobTracks(
+                    job.jobId,
+                    joinProgressTracks(source.tracks, keptSourceIndexes, {
+                        trackIndex: 0,
+                        trackPercent: 0,
+                    }),
+                );
+            }
+        }
         const set =
             wantsAnalysis && reports.length === analysis.length && analysis.length > 1
                 ? planDjSet(reports, {

@@ -284,6 +284,7 @@ describe("planDjSet", () => {
         const expected = (TRANSITION_BEATS * 60000) / 137.886;
         assert.ok(Math.abs(plan.joins[0].overlapMs - expected) < 50, `got ${plan.joins[0].overlapMs}`);
         assert.equal(plan.joins[0].keysCompatible, false);
+        assert.equal(plan.joins[0].keysClash, true, "a tritone is a clash, not a lift");
         assert.match(describeDjSet(plan), /!key/);
     });
 
