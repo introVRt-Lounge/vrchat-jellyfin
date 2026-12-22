@@ -174,7 +174,22 @@ and the ledger only adds what it remembers on top.
 | `LISTEN_LEDGER_PATH` | `listen-ledger.json` beside `PROXY_STORE_PATH` |
 | Retained entries | 200 (`LEDGER_MAX_ENTRIES`) |
 
-Naming a set (#147) becomes a label on a ledger entry rather than a separate store.
+### Named sets
+
+A name is what turns a pressing into a set you keep — "sleep", "afterparty", "last Friday".
+Naming is a label on a ledger entry rather than a separate store, which has one consequence
+worth stating plainly: **a named set is never pruned**. History rolls over at
+`LEDGER_MAX_ENTRIES` unnamed pressings, and naming one exempts it, because naming is the act of
+saying "keep this". Clearing the name lets it age out again.
+
+Recalling a set presses the same running order through the ordinary bake path, so it mints the
+same kind of capability URL as any other mix — and an unchanged order hits the reuse fast path
+instead of re-encoding.
+
+| Endpoint | Purpose |
+|----------|---------|
+| `POST /listen/ledger/:id/name` | `{ "name": "afterparty" }` to name, `{ "name": "" }` to clear |
+| `GET /listen/ledger/recent?named=true` | Named sets only |
 
 ## Where the code is
 

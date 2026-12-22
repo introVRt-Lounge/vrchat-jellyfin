@@ -64,6 +64,7 @@ import {
     listPressings,
     loadLedger,
     markRevoked,
+    namePressing,
     recordPressing,
 } from "../audio/listenLedger";
 import { visualBakerConfigured, wantVisualBake, withVisualBakeKey } from "../audio/visualBake";
@@ -557,8 +558,25 @@ app.get("/listen/cart/reuse", requireJellyfin, (req, res) => {
 app.get("/listen/ledger/recent", (req, res) => {
     const limit = Number(req.query.limit);
     res.json({
-        pressings: listPressings(Number.isFinite(limit) ? Math.min(50, Math.max(1, limit)) : 20),
+        pressings: listPressings(
+            Number.isFinite(limit) ? Math.min(50, Math.max(1, limit)) : 20,
+            new Date(),
+            { namedOnly: req.query.named === "true" },
+        ),
     });
+});
+
+/**
+ * Name a pressing to keep it: a named set is exempt from history pruning, and
+ * recalling one presses the same order through the ordinary bake path.
+ */
+app.post("/listen/ledger/:id/name", async (req, res) => {
+    const entry = await namePressing(req.params.id, req.body?.name);
+    if (!entry) {
+        res.status(404).json({ error: "That pressing is no longer in the ledger" });
+        return;
+    }
+    res.json({ id: entry.id, name: entry.name ?? null });
 });
 
 /**
