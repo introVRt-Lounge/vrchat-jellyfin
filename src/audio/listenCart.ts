@@ -57,6 +57,36 @@ export function parseTracklistLines(text: unknown): string[] {
     return lines;
 }
 
+/**
+ * M3U / M3U8 is what rekordbox, Serato, foobar2000 and VLC export, and its
+ * `#EXTINF:` lines already carry the "Artist - Title" the matcher wants. File
+ * paths and other directives are ignored: a path tells us where the file sat on
+ * someone else's disk, which says nothing about this library.
+ */
+export function looksLikeM3u(text: unknown): boolean {
+    if (typeof text !== "string") return false;
+    return /^\s*#EXTM3U/i.test(text) || /^\s*#EXTINF:/im.test(text);
+}
+
+export function parseM3uEntries(text: unknown): string[] {
+    if (typeof text !== "string") return [];
+    const entries: string[] = [];
+    for (const raw of text.split(/\r?\n/)) {
+        const line = raw.trim();
+        if (!/^#EXTINF:/i.test(line)) continue;
+        // Standard form is `#EXTINF:<seconds>,<title>`. IPTV-style lines carry
+        // `key="value"` attributes first, where the title follows the last comma.
+        const hasAttributes = /="/.test(line);
+        const cut = hasAttributes ? line.lastIndexOf(",") : line.indexOf(",");
+        if (cut < 0) continue;
+        const title = line.slice(cut + 1).trim();
+        if (!title || title.length > 200) continue;
+        entries.push(title);
+        if (entries.length >= CART_MAX) break;
+    }
+    return entries;
+}
+
 /** Explicit query list (agents post this instead of free text). */
 export function normalizeCartQueries(value: unknown): string[] {
     if (!Array.isArray(value)) return [];

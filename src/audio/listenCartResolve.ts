@@ -9,7 +9,13 @@
  * Jellyfin client singleton.
  */
 
-import { CART_MAX, parseTracklistLines, rankTrackMatches } from "./listenCart";
+import {
+    CART_MAX,
+    looksLikeM3u,
+    parseM3uEntries,
+    parseTracklistLines,
+    rankTrackMatches,
+} from "./listenCart";
 import type { MixTrack } from "./listenMix";
 
 export type CartTrackSearch = (
@@ -104,9 +110,14 @@ export async function resolveCartQueries(
     return { tracks, unmatched };
 }
 
+/**
+ * Written tracklist or exported playlist - both reduce to query lines, so the
+ * same matcher serves a pasted set list and a dropped `.m3u`.
+ */
 export async function resolveCartText(
     text: unknown,
     options: ResolveCartOptions,
 ): Promise<ResolvedCart> {
-    return resolveCartQueries(parseTracklistLines(text), options);
+    const queries = looksLikeM3u(text) ? parseM3uEntries(text) : parseTracklistLines(text);
+    return resolveCartQueries(queries, options);
 }

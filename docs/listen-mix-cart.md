@@ -37,7 +37,7 @@ own still, the same as radio mixes — a cart usually spans albums.
 | Where | What |
 |-------|------|
 | Album page | **Add to cart** per track, **Add album to mix cart** for the whole record |
-| Listen library page | Track search results with **Add to cart**, plus **Paste a tracklist** |
+| Listen library page | Track search results with **Add to cart**, plus **Paste or import a tracklist** (written list or an `.m3u` drop) |
 | Summary bar (all Listen pages) | Track count, total runtime, **Review & press**. Holds no rows — editing happens in the editor |
 | Review & press | Cue sheet, cover contact sheet, reuse banner, reorder, **Press this tape** |
 
@@ -80,6 +80,11 @@ surface. Track ids are Jellyfin item ids.
 Written tracklist → ordered track ids. Post either free `text` (one track per line,
 `Artist - Title`; set-list numbering and timestamps are stripped) or an explicit
 `queries` array. `libraryId` is optional and scopes the search to one music library.
+
+`text` also accepts an exported **M3U / M3U8** playlist — the kind rekordbox, Serato,
+foobar2000 and VLC produce. It is detected by its `#EXTM3U` header or `#EXTINF:` lines, and
+only the titles are read: a file path describes someone else's disk, so paths and other
+directives are ignored. The UI takes one by drop or file pick; both post it here as text.
 
 ```bash
 curl -X POST https://host/listen/cart/resolve \
