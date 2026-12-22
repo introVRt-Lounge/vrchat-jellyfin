@@ -1,6 +1,7 @@
 import { defaultCrossfadeSeconds, withCrossfadeBakeKey } from "./crossfade";
 import { withBeatmatchBakeKey } from "./beatmatch";
 import { withContinuousBakeKey } from "./djStructure";
+import { withSetOrderBakeKey } from "./djSetOrder";
 import { withVisualBakeKey } from "./visualBake";
 
 export type RenderProfile = {
@@ -9,6 +10,8 @@ export type RenderProfile = {
     beatmatch?: boolean;
     /** Cut intros and outros, switch on a phrase boundary (#191). */
     continuous?: boolean;
+    /** Play the operator's running order instead of an arranged one (#203). */
+    keepOrder?: boolean;
 };
 
 /**
@@ -24,10 +27,15 @@ export function composeBakeKey(bakeKey: string, opts: RenderProfile = {}): strin
     const wantsMatch = Boolean(opts.beatmatch) || Boolean(opts.continuous);
     const overlapSeconds = wantsMatch && !crossfadeSeconds ? defaultCrossfadeSeconds() : crossfadeSeconds;
     const matched = wantsMatch && overlapSeconds > 0;
+    const continuous = Boolean(opts.continuous) && matched;
     return withVisualBakeKey(
-        withContinuousBakeKey(
-            withBeatmatchBakeKey(withCrossfadeBakeKey(bakeKey, overlapSeconds), matched),
-            Boolean(opts.continuous) && matched,
+        withSetOrderBakeKey(
+            withContinuousBakeKey(
+                withBeatmatchBakeKey(withCrossfadeBakeKey(bakeKey, overlapSeconds), matched),
+                continuous,
+            ),
+            // Only a continuous mix arranges the order, so only it can keep one.
+            continuous && Boolean(opts.keepOrder),
         ),
         Boolean(opts.visualize),
     );

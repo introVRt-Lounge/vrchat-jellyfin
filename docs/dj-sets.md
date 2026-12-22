@@ -17,7 +17,7 @@ order.
 The bake routes take the same option:
 
 ```jsonc
-POST /listen/cart/stream              { "ttlHours": 24, "trackIds": ["..."], "continuous": true }
+POST /listen/cart/stream              { "ttlHours": 24, "trackIds": ["..."], "continuous": true, "reorder": false }
 POST /albums/:albumId/stream          { "ttlHours": 24, "crossfade": true }
 POST /albums/:albumId/mix             { "ttlHours": 24, "seed": "...", "count": 20, "crossfade": 8 }
 POST /music/:libraryId/genres/:genre/mix  { "ttlHours": 24, "seed": "...", "crossfade": true }
@@ -32,7 +32,8 @@ It implies a crossfade, so it works on its own.
 
 `continuous: true` mixes the set the way a DJ does - out of one track's core
 and into the next track's core, on a phrase boundary, with intros and outros
-cut. It implies both of the above.
+cut. It implies both of the above, and it arranges the running order from key,
+tempo and energy. `reorder: false` keeps the order as given.
 
 ## What the join actually does
 
@@ -112,22 +113,55 @@ the last keeps its outro.
 
 ### Key
 
-Every track gets a key and a Camelot position, and each join records whether the
-two sit on the same or an adjacent position. Without this the bake happily put
+Every track gets a key and a Camelot position. Without this the bake happily put
 A minor into D# minor - 8A into 2A, a tritone apart and the worst pairing there
-is. A clashing join is flagged in the bake log as `!key`.
+is. A join more than a lift apart is flagged `!key` in the bake log; two steps
+round the wheel is the recognised energy-boost move rather than a clash, so it
+passes quietly.
 
-Still open: using that flag to reorder or shorten a clashing join, and a bass
-swap through the transition.
+## Running order
+
+A continuous mix arranges the selection rather than playing the order it was
+handed ([#203](https://github.com/introVRt-Lounge/vrchat-jellyfin/issues/203)).
+If the analysis can tell which pairs mix, it should put them next to each other;
+that is what a DJ does to a crate before touching the decks.
+
+Each ordered pair scores out of 100, following the shape used by
+[dj-set-builder](https://github.com/michaelchacko2-hue/dj-set-builder) (MIT):
+
+| Term | Points | Notes |
+|---|---|---|
+| Key | 40 | Same Camelot position or relative major/minor full marks, one step 35, two steps 20, further 0 |
+| Tempo | 30 | Scaled to the 8% stretch limit; half and double time count as the same grid |
+| Energy | 30 | Rewards a set that builds, in dB of R128 loudness so two tracks are actually comparable |
+| Same artist back to back | -20 | |
+| Same song or a remix of it | -40 | Titles are compared with remix and edit markers stripped |
+
+Choosing the order is then a maximum-weight Hamiltonian path over those scores:
+exact by Held-Karp up to twelve tracks, nearest-neighbour plus 2-opt above that,
+so a hundred-track cart stays fast. A set already in a good order is returned
+unchanged, and tracks whose key or tempo could not be read are placed without
+blocking the rest.
+
+The bake log records what it chose, for example:
+
+```
+DJ order job=... order 155.16->228.25 3:D#major@105 4:A#major@134.463 2:Aminor@114.418 ...
+```
+
+`reorder: false` plays the operator's order exactly, clashes and all, and gets
+its own bake key (`...:cm1:ro0`) so the two stay separate capability URLs.
+
+Still open: a bass swap through the transition.
 
 ## Caching
 
 The bake key carries the overlap (`mix5:<album>:<seed>:<count>:xf6`), so a DJ
 join never reuses a hard-cut bake of the same tracks, and two different
 overlaps stay separate capability URLs. Beat matching adds `:bm1`, a
-continuous mix adds `:cm1`, and the visual suffix composes on top
-(`...:xf6:bm1:cm1:viz2`). `composeBakeKey` builds that order and the bake job
-unwraps it in reverse.
+continuous mix adds `:cm1`, a kept running order adds `:ro0`, and the visual
+suffix composes on top (`...:xf6:bm1:cm1:ro0:viz2`). `composeBakeKey` builds
+that order and the bake job unwraps it in reverse.
 
 ## Operator env
 
