@@ -472,7 +472,7 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
             await updateAudioJobProgress(job.jobId, {
                 phase: "join",
                 percent: CROSSFADE_PERCENT_FLOOR,
-                label: set
+                label: set && continuous.continuous
                     ? `Mixing ${kept.length} tracks into one continuous set`
                     : set
                       ? `Beatmatching and crossfading ${kept.length} tracks into one set`
@@ -485,6 +485,9 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
                 trackPaths,
                 plan,
                 outputPath: mixedAudioPath,
+                // The low end changes hands at the middle of each transition,
+                // which only means something when the joins are phrase-aligned.
+                bassSwap: continuous.continuous,
                 onProgress: ({ outTimeMs }) => {
                     const at = trackAtTime(timelineMs, outTimeMs);
                     reportJoin(

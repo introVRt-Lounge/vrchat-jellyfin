@@ -335,8 +335,13 @@ describe("DJ bake keys", () => {
         assert.equal(withBeatmatchBakeKey("alb1", true), "alb1:bm1");
         assert.equal(withBeatmatchBakeKey("alb1", false), "alb1");
         assert.deepEqual(stripBeatmatchBakeKey("alb1:bm1"), { bakeKey: "alb1", beatmatch: true });
-        assert.equal(withContinuousBakeKey("alb1", true), "alb1:cm1");
-        assert.deepEqual(stripContinuousBakeKey("alb1:cm1"), { bakeKey: "alb1", continuous: true });
+        assert.equal(withContinuousBakeKey("alb1", true), "alb1:cm2");
+        assert.deepEqual(stripContinuousBakeKey("alb1:cm2"), { bakeKey: "alb1", continuous: true });
+        assert.deepEqual(
+            stripContinuousBakeKey("alb1:cm1"),
+            { bakeKey: "alb1", continuous: true },
+            "pre bass-swap bakes are still recognised",
+        );
         assert.equal(wantBeatmatch("true"), true);
         assert.equal(wantContinuousMix(undefined), false);
     });
@@ -348,7 +353,7 @@ describe("DJ bake keys", () => {
             beatmatch: true,
             continuous: true,
         });
-        assert.equal(key, "alb1:xf6:bm1:cm1:viz2");
+        assert.equal(key, "alb1:xf6:bm1:cm2:viz2");
         const visual = stripVisualBakeKey(key);
         const continuous = stripContinuousBakeKey(visual.bakeKey);
         const beat = stripBeatmatchBakeKey(continuous.bakeKey);
@@ -361,6 +366,6 @@ describe("DJ bake keys", () => {
     });
 
     it("gives a continuous mix the overlap and tempo pass it needs", () => {
-        assert.equal(composeBakeKey("alb1", { continuous: true }), "alb1:xf6:bm1:cm1");
+        assert.equal(composeBakeKey("alb1", { continuous: true }), "alb1:xf6:bm1:cm2");
     });
 });

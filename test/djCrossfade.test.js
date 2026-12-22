@@ -574,3 +574,137 @@ describe("bakeStillsOverAudioMp4", () => {
         assert.ok(second.b > 120 && second.r < 90, `expected blue second cover, got ${JSON.stringify(second)}`);
     });
 });
+
+describe("bass swap", () => {
+    const {
+        bassGainExpression,
+        bassWindowSec,
+        BASS_CROSSOVER_HZ,
+    } = require("../dist/audio/crossfade");
+
+    const plan = () =>
+        planDjMix({
+            tracks: [{ durationMs: 60000 }, { durationMs: 60000 }, { durationMs: 60000 }],
+            requestedOverlapMs: 8000,
+        });
+
+    it("hands the low end over at the middle of each transition", () => {
+        const built = plan();
+        const first = bassWindowSec(built.inputs, built.overlapsMs, 0);
+        const middle = bassWindowSec(built.inputs, built.overlapsMs, 1);
+        const last = bassWindowSec(built.inputs, built.overlapsMs, 2);
+        // The set opens owning the lows and the last track never gives them up.
+        assert.equal(first.fromSec, null);
+        assert.equal(first.toSec, 60 - 4, "hands over four seconds into an eight second fade");
+        assert.equal(middle.fromSec, 4, "takes them at the same instant");
+        assert.equal(middle.toSec, 60 - 4);
+        assert.equal(last.fromSec, 4);
+        assert.equal(last.toSec, null);
+    });
+
+    it("writes a per-frame expression rather than a runtime command", () => {
+        // Command targeting by filter instance is silently ignored by this
+        // ffmpeg, which would have swapped every track at once.
+        const open = bassGainExpression({ fromSec: null, toSec: 56 });
+        assert.match(open, /min\(1,max\(0,\(56\.000-t\)/);
+        assert.equal(open.includes("t-"), false, "the first track does not fade its bass in");
+        const mid = bassGainExpression({ fromSec: 4, toSec: 56 });
+        assert.match(mid, /\(t-4\.000\).*\*.*\(56\.000-t\)/);
+        assert.equal(bassGainExpression({ fromSec: null, toSec: null }), "1");
+    });
+
+    it("splits the graph into an equal-power top and a unity-gain bottom", () => {
+        const built = plan();
+        const filter = buildCrossfadeFilter(built.inputs, built.overlapsMs, { bassSwap: true });
+        assert.ok(filter.includes("asplit=2[hiRaw0][loRaw0]"));
+        assert.ok(filter.includes(`highpass=f=${BASS_CROSSOVER_HZ}:poles=2,highpass=f=${BASS_CROSSOVER_HZ}:poles=2`),
+            "fourth-order crossover so the bands sum flat");
+        assert.ok(filter.includes("c1=qsin:c2=qsin[hiMix]"), "highs cross equal-power");
+        assert.ok(filter.includes("c1=nofade:c2=nofade[loMix]"), "lows cross at unity");
+        assert.ok(filter.includes("[hiMix][loMix]amix=inputs=2:normalize=0"));
+    });
+
+    it("leaves the plain graph alone when the swap is off", () => {
+        const built = plan();
+        const filter = buildCrossfadeFilter(built.inputs, built.overlapsMs);
+        assert.equal(filter.includes("asplit"), false);
+        assert.equal(filter.includes("nofade"), false);
+    });
+
+    it("hands the low end over in a real render", async () => {
+        const ffmpeg = ffmpegBinary();
+        const dir = await mkdtemp(path.join(os.tmpdir(), "bass-swap-"));
+        try {
+            // Each track carries its own low tone, so the mix says whose bass is playing.
+            const make = async (lowHz, highHz, file) => {
+                await execFileAsync(ffmpeg, [
+                    "-y", "-f", "lavfi", "-i",
+                    `sine=frequency=${lowHz}:duration=20`,
+                    "-f", "lavfi", "-i", `sine=frequency=${highHz}:duration=20`,
+                    "-filter_complex", "[0:a][1:a]amix=inputs=2:normalize=0[a]",
+                    "-map", "[a]", "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le", file,
+                ]);
+                return file;
+            };
+            const a = await make(60, 2000, path.join(dir, "a.wav"));
+            const b = await make(110, 5000, path.join(dir, "b.wav"));
+            const built = planDjMix({
+                tracks: [{ durationMs: 20000 }, { durationMs: 20000 }],
+                requestedOverlapMs: 8000,
+            });
+            const swapped = path.join(dir, "swap.wav");
+            const plain = path.join(dir, "plain.wav");
+            await crossfadeTrackWavs({ trackPaths: [a, b], plan: built, outputPath: swapped, bassSwap: true });
+            await crossfadeTrackWavs({ trackPaths: [a, b], plan: built, outputPath: plain });
+
+            const band = async (file, atSec, centre) => {
+                const probed = await execFileAsync(
+                    ffmpeg,
+                    ["-hide_banner", "-nostats", "-ss", String(atSec), "-t", "1", "-i", file,
+                     "-af", `bandpass=f=${centre}:width_type=h:w=25,astats=metadata=1:reset=0`,
+                     "-f", "null", "-"],
+                    { maxBuffer: 8 * 1024 * 1024 },
+                );
+                const log = String(probed.stderr || "");
+                const hits = [...log.matchAll(/RMS level dB:\s*(-?[0-9.]+|-inf)/g)];
+                const value = hits[hits.length - 1]?.[1];
+                return value === "-inf" || value === undefined ? -120 : Number(value);
+            };
+
+            // The join runs 12 s to 20 s of the mix, so the hand-over sits at 16 s.
+            // Compare each bassline against itself either side of the swap: a
+            // bandpass skirt picks up the neighbouring tone at about -12 dB, so
+            // absolute separation is a property of the probe, not of the mix.
+            const before = 14;
+            const after = 17;
+            const outgoingDrop = (await band(swapped, before, 60)) - (await band(swapped, after, 60));
+            const incomingRise = (await band(swapped, after, 110)) - (await band(swapped, before, 110));
+            assert.ok(
+                outgoingDrop > 10,
+                `the outgoing bassline should leave at the swap, dropped ${outgoingDrop.toFixed(1)} dB`,
+            );
+            assert.ok(
+                incomingRise > 10,
+                `the incoming bassline should arrive at the swap, rose ${incomingRise.toFixed(1)} dB`,
+            );
+
+            // Without the swap both basslines simply cross-fade, so neither
+            // leaves: that is the mud the swap exists to prevent.
+            const plainDrop = (await band(plain, before, 60)) - (await band(plain, after, 60));
+            assert.ok(
+                plainDrop < outgoingDrop - 5,
+                `a plain fade keeps both basslines, dropped ${plainDrop.toFixed(1)} dB`,
+            );
+
+            // And the low end holds its level across the hand-over.
+            const lowBefore = await band(swapped, before, 60);
+            const lowAfter = await band(swapped, after, 110);
+            assert.ok(
+                Math.abs(lowAfter - lowBefore) < 6,
+                `the low end should keep its level through the hand-over: ${lowBefore.toFixed(1)} -> ${lowAfter.toFixed(1)}`,
+            );
+        } finally {
+            await rm(dir, { recursive: true, force: true });
+        }
+    });
+});

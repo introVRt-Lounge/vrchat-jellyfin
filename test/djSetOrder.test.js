@@ -230,7 +230,7 @@ describe("running order bake key", () => {
     it("composes after the continuous suffix and only with it", () => {
         assert.equal(
             composeBakeKey("alb1", { continuous: true, keepOrder: true }),
-            "alb1:xf6:bm1:cm1:ro0",
+            "alb1:xf6:bm1:cm2:ro0",
         );
         assert.equal(
             composeBakeKey("alb1", { beatmatch: true, keepOrder: true }),
