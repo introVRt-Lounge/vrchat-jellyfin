@@ -55,97 +55,70 @@ cannot be swallowed by the join. The cover art switches at the middle of each
 overlap, while the two tracks are level with each other; the MilkDrop HUD
 playlist gets the same compressed timeline.
 
-## Beat matching
+## Beat matching and the continuous mix
 
-A crossfade between unmatched tempos still sounds like a radio edit, so
-`beatmatch: true` stretches the incoming track onto the tempo already playing
-([#142](https://github.com/introVRt-Lounge/vrchat-jellyfin/issues/142)).
+`beatmatch: true` stretches each incoming track onto the tempo already playing.
+`continuous: true` also cuts intros and outros and switches on a phrase
+boundary, so the set plays as one mix rather than a row of tracks joined at
+their edges.
 
-Tempo analysis runs in `src/audio/beatmatch.ts` rather than through librosa or
-madmom, so the image keeps exactly one audio dependency. Per track: decode
-three 30 s windows to mono PCM, take a half-wave-rectified spectral-flux onset
-envelope, then score candidate tempos by autocorrelation under a log-normal
-prior centred on 125 BPM - the classic Ellis estimator. The windows have to
-agree before a track is stretched; a track whose windows disagree, or whose
-periodicity is weak, plays at its own tempo rather than onto a guess.
+Both need the **DJ analyser**, a small LAN service
+(`scripts/dj-analyze-server.py`) in the same shape as the lumibake visual
+baker. The analysis is not ours:
 
-Matching rules:
+| Job | Library |
+|---|---|
+| Beats and downbeats | [madmom](https://github.com/CPJKU/madmom) `DBNDownBeatTrackingProcessor` (RNN + DBN) |
+| Key | librosa chroma against Krumhansl-Schmuckler profiles, mapped to the Camelot wheel |
+| Per-beat loudness | librosa `feature.rms` |
+| Time stretch | the `rubberband` filter, already in the bundled ffmpeg |
 
-- Each incoming track is matched to the tempo currently playing, so the set
-  tempo drifts gradually instead of stacking one large stretch onto track one.
-- Half and double time count as matched, the way a DJ reads the same grid: an
-  85 BPM track sits under a 170 BPM set untouched.
-- Nothing is stretched more than 8%. Past that the track changes character, so
-  it plays unmatched instead.
-- `atempo` does the stretch, so pitch is preserved. A matched track sounds
-  faster, not transposed.
+This replaced an in-house FFT, onset envelope, autocorrelation tempo search,
+Ellis beat tracker and Foote novelty curve (#201). The reason is concrete: that
+code read two tracks **2.1 BPM apart** as both "136 BPM", and a 1.5% tempo error
+puts the two kicks over 200 ms apart by the end of a 32-beat transition.
 
-Stretching changes a track's length, so the overlap, cover timing, and set
-length are all computed from the stretched durations.
+### Why the grid is fitted, not measured
 
-Verified against a known time-stretch: re-analysing a track pushed through
-`atempo=1.05` reads its tempo back 1.05x higher, within 1.2%. End to end, with
-a 99.5 BPM track into a 107.8 BPM one, the rendered incoming track measures
-99.5 BPM with beatmatch on and 107.8 BPM with it off.
+madmom's DBN runs at 100 fps, so beat times land on a 10 ms grid and the raw
+intervals alternate (430 / 440 / 450) around the true period. Taking a median
+of those intervals rounds two different tempos to the same number. A
+least-squares fit of beat index to time, taken locally around each cue point,
+recovers the period to a fraction of a millisecond - and a uniform grid is what
+a deck plays anyway.
 
-## Continuous mix
+### How a join is built
 
-Crossfading track edges still joins an outro to an intro, so the energy drops
-at every transition even when the fade and the tempo match are both right. A
-DJ never does that: they mix out of one track's core and into the next
-track's core, on a phrase boundary. `continuous: true` does the same
-([#191](https://github.com/introVRt-Lounge/vrchat-jellyfin/issues/191)).
+1. Fit each track's grid locally around its cue point. A fit residual above
+   30 ms means the tracker followed something loose, and that track keeps its
+   own tempo rather than being stretched onto a guess.
+2. Stretch the incoming track so its fitted period equals the one already
+   playing, capped at 8%. Half and double time count as matched.
+3. Place the incoming cue-in downbeat on the outgoing cue-out downbeat. Equal
+   periods plus a shared downbeat means the grids coincide for the whole
+   transition, so misalignment is bounded by the fit residual - single-digit
+   milliseconds - instead of accumulating across the phrase.
+4. Transition over 32 beats, one phrase, the length measured in real DJ mixes
+   by [Mix-To-Track Subsequence Alignment](https://arxiv.org/pdf/2008.10267).
 
-`src/audio/djStructure.ts` follows the three rules in Zehren et al.,
+Cue points follow the three rules in Zehren et al.,
 [Automatic Detection of Cue Points for DJ Mixing](https://arxiv.org/pdf/2007.08411):
+a switch point sits at a novelty boundary, on the downbeat starting a 4-bar
+period, with the following phrase able to stand on its own. Cue-in lands one
+phrase **before** the first such section, so the fade completes as that section
+arrives - the phrase before it is usually the drums-only intro, which is exactly
+what a DJ mixes in under the outgoing track. The first track keeps its intro and
+the last keeps its outro.
 
-1. **Novelty** - band-split onset flux (kick, body, hats), loudness and a
-   folded chroma, aggregated per beat into a self-similarity matrix read with
-   a Gaussian-tapered checkerboard kernel. Peaks are section boundaries.
-2. **Sections** - candidates have to sit on the 4-bar grid, whose phase is
-   chosen to explain the novelty peaks. Dance music is 4/4 in phrases of
-   powers of two bars, so every four bars can begin a section.
-3. **Salience** - the following phrase has to stand on its own. The test runs
-   on loudness, kick-band onsets **and** tonal energy, because a trance intro
-   still has a loud kick: only the harmonic feature separates a drums-only
-   intro from a section that can hold the floor.
+### Key
 
-The beat grid comes from an Ellis dynamic-programming beat tracker rather than
-a fixed grid, so it follows the tempo drift that would otherwise slide a
-six-minute track out of alignment.
+Every track gets a key and a Camelot position, and each join records whether the
+two sit on the same or an adjacent position. Without this the bake happily put
+A minor into D# minor - 8A into 2A, a tritone apart and the worst pairing there
+is. A clashing join is flagged in the bake log as `!key`.
 
-From those, per track:
-
-- **Cue-in** is one phrase *before* the first section that stands on its own,
-  so the fade-in completes exactly as that section lands. Zehren et al. note a
-  DJ switches four to eight bars before the next track shows any novelty.
-- **Cue-out** is the last 4-bar boundary that still has a whole phrase of core
-  behind it and ahead of it, so the outro is cut.
-- **Transition length** is 32 beats - one dance-music phrase, the length
-  measured in real DJ mixes by
-  [Mix-To-Track Subsequence Alignment](https://arxiv.org/pdf/2008.10267) - or
-  16 beats for a short track.
-
-The first track keeps its intro and the last keeps its outro, because a set
-has to start and end somewhere. A track whose structure cannot be read falls
-back to the edge-joined behaviour rather than failing the bake.
-
-Measured on three trance tracks at 136 BPM, the same set both ways:
-
-| | Worst half-second near the join | Dip below set median |
-|---|---|---|
-| Edge-joined (crossfade plus beatmatch) | -20.8 dB | 13.3 dB |
-| Continuous mix | -7.7 dB | 0.2 dB |
-
-Every transition in that set landed on the 4-bar grid, and the set came out
-68 seconds shorter than the edge-joined version - the intros and outros that
-were cut.
-
-Still open: harmonic (key) compatibility and track ordering, and bass-swap EQ
-through the transition. Ordering stays whatever the cart or the mix gives.
-[Cue Point Estimation using Object Detection](https://arxiv.org/pdf/2407.06823)
-is the current learned approach if the rule-based cue points ever need to
-improve.
+Still open: using that flag to reorder or shorten a clashing join, and a bass
+swap through the transition.
 
 ## Caching
 
@@ -162,10 +135,25 @@ unwraps it in reverse.
 |---|---|---|
 | `CROSSFADE_SECONDS` | `6` | Overlap used by `crossfade: true` (clamped 1-20) |
 | `DJ_TARGET_LUFS` | `-14` | Auto gain target (accepted range -30 to -5) |
+| `DJ_ANALYZE_URL` | - | DJ analyser base URL; required by `beatmatch` and `continuous` |
+| `DJ_ANALYZE_URLS` | - | Comma-separated ring, tried in order like `LUMIBAKE_BAKE_URLS` |
+| `DJ_ANALYZE_TOKEN` | - | Bearer token shared with the analyser |
 
-Beat matching adds about 0.6 s per track of tempo analysis on top of the
-loudness probe. A continuous mix adds a further full-track structural pass of
-roughly 3 s per track.
+Run the analyser on a host that can carry madmom:
+
+```bash
+pip install --no-build-isolation git+https://github.com/CPJKU/madmom.git
+pip install librosa soundfile
+DJ_ANALYZE_TOKEN=... python3 scripts/dj-analyze-server.py
+```
+
+It caches by content hash, which is what makes a 20-track set viable: the first
+analysis of a track costs about a minute, every later one is instant. Without an
+analyser configured the bake routes answer 503 for `beatmatch` and `continuous`,
+the way they already do for the visual baker.
+
+Beat matching and the continuous mix add one analyser call per track - about a
+minute per track the first time, then cached.
 
 ## Bake time
 
