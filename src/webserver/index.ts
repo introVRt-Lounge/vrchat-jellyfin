@@ -73,6 +73,7 @@ import {
     withCrossfadeBakeKey,
 } from "../audio/crossfade";
 import { wantBeatmatch, withBeatmatchBakeKey } from "../audio/beatmatch";
+import { wantContinuousMix } from "../audio/djStructure";
 import { existsSync } from "fs";
 import WatchTogetherManager from "../watchTogether/sessionManager";
 import WatchTogetherStore from "../watchTogether/sessionStore";
@@ -321,6 +322,7 @@ app.post("/music/:libraryId/genres/:genre/mix", requireJellyfin, async (req, res
         wantVisualBake(req.body?.visualize),
         crossfadeSecondsFromRequest(req.body?.crossfade),
         wantBeatmatch(req.body?.beatmatch),
+        wantContinuousMix(req.body?.continuous),
     );
 });
 
@@ -370,12 +372,13 @@ function reuseOrStartBake(
     visualize = false,
     crossfadeSeconds = 0,
     beatmatch = false,
+    continuous = false,
 ) {
     if (visualize && !visualBakerConfigured()) {
         res.status(503).json({ error: "Visualization baker is not configured" });
         return;
     }
-    bakeKey = composeBakeKey(bakeKey, { visualize, crossfadeSeconds, beatmatch });
+    bakeKey = composeBakeKey(bakeKey, { visualize, crossfadeSeconds, beatmatch, continuous });
     const reused = findReusableBake(ProxyManager.getProxies(), bakeKey);
     if (reused) {
         res.json({
@@ -418,6 +421,7 @@ app.post("/albums/:albumId/stream", requireJellyfin, async (req, res) => {
         wantVisualBake(req.body?.visualize),
         crossfadeSecondsFromRequest(req.body?.crossfade),
         wantBeatmatch(req.body?.beatmatch),
+        wantContinuousMix(req.body?.continuous),
     );
 });
 
@@ -462,6 +466,7 @@ app.post("/albums/:albumId/mix", requireJellyfin, async (req, res) => {
         wantVisualBake(req.body?.visualize),
         crossfadeSecondsFromRequest(req.body?.crossfade),
         wantBeatmatch(req.body?.beatmatch),
+        wantContinuousMix(req.body?.continuous),
     );
 });
 
@@ -528,6 +533,7 @@ app.get("/listen/cart/reuse", requireJellyfin, (req, res) => {
         visualize: wantVisualBake(req.query.visualize),
         crossfadeSeconds: crossfadeSecondsFromRequest(req.query.crossfade),
         beatmatch: wantBeatmatch(req.query.beatmatch),
+        continuous: wantContinuousMix(req.query.continuous),
     });
     const reused = findReusableBake(ProxyManager.getProxies(), bakeKey);
     if (!reused) {
@@ -593,6 +599,7 @@ app.post("/listen/cart/stream", requireJellyfin, async (req, res) => {
         wantVisualBake(req.body?.visualize),
         crossfadeSecondsFromRequest(req.body?.crossfade),
         wantBeatmatch(req.body?.beatmatch),
+        wantContinuousMix(req.body?.continuous),
     );
 });
 

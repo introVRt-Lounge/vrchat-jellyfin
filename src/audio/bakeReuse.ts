@@ -1,11 +1,14 @@
 import { defaultCrossfadeSeconds, withCrossfadeBakeKey } from "./crossfade";
 import { withBeatmatchBakeKey } from "./beatmatch";
+import { withContinuousBakeKey } from "./djStructure";
 import { withVisualBakeKey } from "./visualBake";
 
 export type RenderProfile = {
     visualize?: boolean;
     crossfadeSeconds?: number;
     beatmatch?: boolean;
+    /** Cut intros and outros, switch on a phrase boundary (#191). */
+    continuous?: boolean;
 };
 
 /**
@@ -15,14 +18,16 @@ export type RenderProfile = {
  * a check that ignored one modifier would offer the wrong existing link.
  */
 export function composeBakeKey(bakeKey: string, opts: RenderProfile = {}): string {
-    // Beatmatching only has somewhere to land if the tracks overlap.
+    // A continuous mix needs the beat grid, which needs the tempo pass, which
+    // needs an overlap to land in: each modifier implies the one below it.
     const crossfadeSeconds = opts.crossfadeSeconds || 0;
-    const overlapSeconds =
-        opts.beatmatch && !crossfadeSeconds ? defaultCrossfadeSeconds() : crossfadeSeconds;
+    const wantsMatch = Boolean(opts.beatmatch) || Boolean(opts.continuous);
+    const overlapSeconds = wantsMatch && !crossfadeSeconds ? defaultCrossfadeSeconds() : crossfadeSeconds;
+    const matched = wantsMatch && overlapSeconds > 0;
     return withVisualBakeKey(
-        withBeatmatchBakeKey(
-            withCrossfadeBakeKey(bakeKey, overlapSeconds),
-            Boolean(opts.beatmatch) && overlapSeconds > 0,
+        withContinuousBakeKey(
+            withBeatmatchBakeKey(withCrossfadeBakeKey(bakeKey, overlapSeconds), matched),
+            Boolean(opts.continuous) && matched,
         ),
         Boolean(opts.visualize),
     );

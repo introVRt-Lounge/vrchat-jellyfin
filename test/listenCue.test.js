@@ -112,12 +112,18 @@ describe("bake key composition", () => {
 
     it("is the single helper the bake route uses", () => {
         const server = read("src/webserver/index.ts");
-        assert.match(
-            server,
-            /bakeKey = composeBakeKey\(bakeKey, \{ visualize, crossfadeSeconds, beatmatch \}\)/,
-        );
+        // Tolerant of new modifiers; strict that the route composes through the helper.
+        assert.match(server, /bakeKey = composeBakeKey\(bakeKey, \{[^}]*\}\)/);
         // The reuse check must respect every modifier the bake route applies.
+        const profile = /bakeKey = composeBakeKey\(bakeKey, \{([^}]*)\}\)/.exec(server)[1];
+        for (const field of profile.split(",").map((f) => f.trim()).filter(Boolean)) {
+            assert.ok(
+                new RegExp(`${field}: want|${field}: crossfadeSecondsFromRequest`).test(server),
+                `reuse check is missing ${field}`,
+            );
+        }
         assert.match(server, /beatmatch: wantBeatmatch\(req\.query\.beatmatch\)/);
+        assert.match(server, /continuous: wantContinuousMix\(req\.query\.continuous\)/);
     });
 });
 
