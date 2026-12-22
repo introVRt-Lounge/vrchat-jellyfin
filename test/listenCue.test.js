@@ -125,6 +125,14 @@ describe("bake key composition", () => {
         assert.match(server, /beatmatch: wantBeatmatch\(req\.query\.beatmatch\)/);
         assert.match(server, /continuous: wantContinuousMix\(req\.query\.continuous\)/);
     });
+
+    it("refuses a DJ join when the analyser is not configured", () => {
+        const server = read("src/webserver/index.ts");
+        // Tempo matching without the analyser was not accurate enough to
+        // beatmatch, so the route says so rather than baking a bad join.
+        assert.match(server, /\(beatmatch \|\| continuous\) && !djAnalyzerConfigured\(\)/);
+        assert.match(server, /DJ analyser is not configured/);
+    });
 });
 
 describe("review as proof", () => {

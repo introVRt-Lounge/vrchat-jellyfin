@@ -259,7 +259,9 @@ export function buildCrossfadeFilter(inputs: DjInput[], overlapsMs: number[]): s
     const limited = needsLimiter(inputs);
     const steps: string[] = inputs.map((input, i) => {
         const stage = [`volume=${input.gainDb}dB`];
-        if (input.tempoRatio !== 1) stage.push(`atempo=${input.tempoRatio}`);
+        // Rubber Band over atempo: it is the stretcher DJ software uses, and the
+        // bundled ffmpeg already carries the filter.
+        if (input.tempoRatio !== 1) stage.push(`rubberband=tempo=${input.tempoRatio}`);
         return `[${i}:a]${stage.join(",")}[g${i}]`;
     });
     let left = "[g0]";

@@ -75,6 +75,7 @@ import {
 } from "../audio/crossfade";
 import { wantBeatmatch, withBeatmatchBakeKey } from "../audio/beatmatch";
 import { wantContinuousMix } from "../audio/djStructure";
+import { djAnalyzerConfigured } from "../audio/djAnalyze";
 import { existsSync } from "fs";
 import WatchTogetherManager from "../watchTogether/sessionManager";
 import WatchTogetherStore from "../watchTogether/sessionStore";
@@ -377,6 +378,12 @@ function reuseOrStartBake(
 ) {
     if (visualize && !visualBakerConfigured()) {
         res.status(503).json({ error: "Visualization baker is not configured" });
+        return;
+    }
+    if ((beatmatch || continuous) && !djAnalyzerConfigured()) {
+        res.status(503).json({
+            error: "DJ analyser is not configured, so tempo matching is unavailable.",
+        });
         return;
     }
     bakeKey = composeBakeKey(bakeKey, { visualize, crossfadeSeconds, beatmatch, continuous });
