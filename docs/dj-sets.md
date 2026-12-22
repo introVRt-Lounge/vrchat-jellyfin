@@ -17,7 +17,7 @@ order.
 The bake routes take the same option:
 
 ```jsonc
-POST /listen/cart/stream              { "ttlHours": 24, "trackIds": ["..."], "crossfade": true, "beatmatch": true }
+POST /listen/cart/stream              { "ttlHours": 24, "trackIds": ["..."], "continuous": true }
 POST /albums/:albumId/stream          { "ttlHours": 24, "crossfade": true }
 POST /albums/:albumId/mix             { "ttlHours": 24, "seed": "...", "count": 20, "crossfade": 8 }
 POST /music/:libraryId/genres/:genre/mix  { "ttlHours": 24, "seed": "...", "crossfade": true }
@@ -29,6 +29,10 @@ track bakes ignore the flag.
 
 `beatmatch: true` tempo-matches adjacent tracks before the overlap (see below).
 It implies a crossfade, so it works on its own.
+
+`continuous: true` mixes the set the way a DJ does - out of one track's core
+and into the next track's core, on a phrase boundary, with intros and outros
+cut. It implies both of the above.
 
 ## What the join actually does
 
@@ -84,20 +88,73 @@ Verified against a known time-stretch: re-analysing a track pushed through
 a 99.5 BPM track into a 107.8 BPM one, the rendered incoming track measures
 99.5 BPM with beatmatch on and 107.8 BPM with it off.
 
-Still open, and the reason a cross-genre join can still sound abrupt: phrase
-and downbeat alignment, so the switch lands on a bar boundary rather than
-wherever the overlap happens to start. That needs a stronger beat tracker than
-an autocorrelation peak. Published work on where to put the switch point:
-[Automatic Detection of Cue Points for DJ Mixing](https://arxiv.org/pdf/2007.08411)
-and [Cue Point Estimation using Object Detection](https://arxiv.org/pdf/2407.06823).
+## Continuous mix
+
+Crossfading track edges still joins an outro to an intro, so the energy drops
+at every transition even when the fade and the tempo match are both right. A
+DJ never does that: they mix out of one track's core and into the next
+track's core, on a phrase boundary. `continuous: true` does the same
+([#191](https://github.com/introVRt-Lounge/vrchat-jellyfin/issues/191)).
+
+`src/audio/djStructure.ts` follows the three rules in Zehren et al.,
+[Automatic Detection of Cue Points for DJ Mixing](https://arxiv.org/pdf/2007.08411):
+
+1. **Novelty** - band-split onset flux (kick, body, hats), loudness and a
+   folded chroma, aggregated per beat into a self-similarity matrix read with
+   a Gaussian-tapered checkerboard kernel. Peaks are section boundaries.
+2. **Sections** - candidates have to sit on the 4-bar grid, whose phase is
+   chosen to explain the novelty peaks. Dance music is 4/4 in phrases of
+   powers of two bars, so every four bars can begin a section.
+3. **Salience** - the following phrase has to stand on its own. The test runs
+   on loudness, kick-band onsets **and** tonal energy, because a trance intro
+   still has a loud kick: only the harmonic feature separates a drums-only
+   intro from a section that can hold the floor.
+
+The beat grid comes from an Ellis dynamic-programming beat tracker rather than
+a fixed grid, so it follows the tempo drift that would otherwise slide a
+six-minute track out of alignment.
+
+From those, per track:
+
+- **Cue-in** is one phrase *before* the first section that stands on its own,
+  so the fade-in completes exactly as that section lands. Zehren et al. note a
+  DJ switches four to eight bars before the next track shows any novelty.
+- **Cue-out** is the last 4-bar boundary that still has a whole phrase of core
+  behind it and ahead of it, so the outro is cut.
+- **Transition length** is 32 beats - one dance-music phrase, the length
+  measured in real DJ mixes by
+  [Mix-To-Track Subsequence Alignment](https://arxiv.org/pdf/2008.10267) - or
+  16 beats for a short track.
+
+The first track keeps its intro and the last keeps its outro, because a set
+has to start and end somewhere. A track whose structure cannot be read falls
+back to the edge-joined behaviour rather than failing the bake.
+
+Measured on three trance tracks at 136 BPM, the same set both ways:
+
+| | Worst half-second near the join | Dip below set median |
+|---|---|---|
+| Edge-joined (crossfade plus beatmatch) | -20.8 dB | 13.3 dB |
+| Continuous mix | -7.7 dB | 0.2 dB |
+
+Every transition in that set landed on the 4-bar grid, and the set came out
+68 seconds shorter than the edge-joined version - the intros and outros that
+were cut.
+
+Still open: harmonic (key) compatibility and track ordering, and bass-swap EQ
+through the transition. Ordering stays whatever the cart or the mix gives.
+[Cue Point Estimation using Object Detection](https://arxiv.org/pdf/2407.06823)
+is the current learned approach if the rule-based cue points ever need to
+improve.
 
 ## Caching
 
 The bake key carries the overlap (`mix5:<album>:<seed>:<count>:xf6`), so a DJ
 join never reuses a hard-cut bake of the same tracks, and two different
-overlaps stay separate capability URLs. Beat matching adds `:bm1` and the
-visual suffix composes on top (`...:xf6:bm1:viz2`). The bake job unwraps them
-in that order.
+overlaps stay separate capability URLs. Beat matching adds `:bm1`, a
+continuous mix adds `:cm1`, and the visual suffix composes on top
+(`...:xf6:bm1:cm1:viz2`). `composeBakeKey` builds that order and the bake job
+unwraps it in reverse.
 
 ## Operator env
 
@@ -107,7 +164,8 @@ in that order.
 | `DJ_TARGET_LUFS` | `-14` | Auto gain target (accepted range -30 to -5) |
 
 Beat matching adds about 0.6 s per track of tempo analysis on top of the
-loudness probe.
+loudness probe. A continuous mix adds a further full-track structural pass of
+roughly 3 s per track.
 
 ## Bake time
 

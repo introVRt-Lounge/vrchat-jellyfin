@@ -94,6 +94,13 @@ export type DjTrackAnalysis = {
     truePeakDb?: number | null;
     /** `atempo` factor from beatmatching; 1 or absent leaves the tempo alone. */
     tempoRatio?: number;
+    /**
+     * Structural cue-in offset (#191). When set it replaces the silence trim:
+     * the track enters the mix here rather than at its first audible sample.
+     */
+    cueInMs?: number;
+    /** Playable length from the cue-in point, in source time. */
+    playMs?: number;
 };
 
 export type DjInput = {
@@ -123,6 +130,12 @@ export type DjMixPlan = {
 
 function cueTrim(track: DjTrackAnalysis): { startMs: number; durationMs: number } {
     const duration = track.durationMs > 0 ? Math.round(track.durationMs) : 0;
+    // Structural cue points win: they already skip the intro and the outro.
+    if (track.cueInMs != null && track.playMs != null && track.playMs >= MIN_TRIMMED_MS) {
+        const startMs = Math.max(0, Math.round(track.cueInMs));
+        const available = duration > 0 ? Math.max(0, duration - startMs) : Math.round(track.playMs);
+        return { startMs, durationMs: Math.min(Math.round(track.playMs), available) };
+    }
     const head = Math.max(0, Math.round(track.headSilenceMs || 0));
     const tail = Math.max(0, Math.round(track.tailSilenceMs || 0));
     const trimmed = duration - head - tail;
@@ -174,6 +187,17 @@ export function crossfadeOverlapsMs(durationsMs: number[], requestedMs: number):
     return overlaps;
 }
 
+/** Keep caller-supplied overlaps inside the same guard rails. */
+export function clampOverlaps(durationsMs: number[], overlapsMs: number[]): number[] {
+    return overlapsMs.map((wanted, i) => {
+        const a = durationsMs[i];
+        const b = durationsMs[i + 1];
+        if (!(a > 0) || !(b > 0)) return Math.max(MIN_OVERLAP_MS, Math.round(wanted));
+        const limit = Math.floor(MAX_OVERLAP_SHARE * Math.min(a, b));
+        return Math.max(MIN_OVERLAP_MS, Math.min(Math.round(wanted), limit));
+    });
+}
+
 export function crossfadeTotalMs(durationsMs: number[], overlapsMs: number[]): number {
     const played = durationsMs.reduce((sum, n) => sum + (n > 0 ? n : 0), 0);
     const overlapped = overlapsMs.reduce((sum, n) => sum + (n > 0 ? n : 0), 0);
@@ -198,6 +222,8 @@ export function planDjMix(opts: {
     tracks: DjTrackAnalysis[];
     requestedOverlapMs: number;
     target?: number;
+    /** Per-join overlap in output time; set by phrase-aligned transitions. */
+    overlapsMs?: number[];
 }): DjMixPlan {
     const target = typeof opts.target === "number" ? opts.target : DEFAULT_TARGET_LUFS;
     const inputs: DjInput[] = opts.tracks.map((track) => {
@@ -210,7 +236,10 @@ export function planDjMix(opts: {
         };
     });
     const playable = inputs.map(stretchedMs);
-    const overlapsMs = crossfadeOverlapsMs(playable, opts.requestedOverlapMs);
+    const overlapsMs =
+        opts.overlapsMs && opts.overlapsMs.length === Math.max(0, inputs.length - 1)
+            ? clampOverlaps(playable, opts.overlapsMs)
+            : crossfadeOverlapsMs(playable, opts.requestedOverlapMs);
     return {
         inputs,
         overlapsMs,
