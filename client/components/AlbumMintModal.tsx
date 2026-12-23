@@ -88,6 +88,9 @@ function AlbumMintModal({
   const [expiresAt, setExpiresAt] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The track list failing to load is not the bake failing. They shared one
+  // slot, so a dead preview read as a dead bake while the bake ran on fine.
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [progress, setProgress] = useState<BakeProgress | null>(null);
   const [durations, setDurations] = useState<StreamDurationOption[]>([
@@ -155,6 +158,7 @@ function AlbumMintModal({
     if (!response.ok || !Array.isArray(data.tracks)) {
       throw new Error(data.error || 'Could not build this mix');
     }
+    setPreviewError(null);
     setMixTracks(data.tracks);
     setMixSeed(typeof data.seed === 'string' ? data.seed : seed);
     setMixCount(typeof data.count === 'number' ? data.count : data.tracks.length);
@@ -167,6 +171,7 @@ function AlbumMintModal({
     setGeneratedUrl('');
     setExpiresAt(null);
     setError(null);
+    setPreviewError(null);
     setCopied(false);
     setProgress(null);
     setMixTracks(initialTracks || []);
@@ -190,7 +195,9 @@ function AlbumMintModal({
       const seed = `mix${Math.random().toString(36).slice(2, 10)}`;
       setMixSeed(seed);
       loadMix(seed, 20, () => cancelled).catch((err) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : 'Could not build this mix');
+        if (!cancelled) {
+          setPreviewError(err instanceof Error ? err.message : 'Could not build this mix');
+        }
       });
     }
     return () => {
@@ -205,7 +212,7 @@ function AlbumMintModal({
     try {
       await loadMix(mixSeed, mixCount + 20, () => false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not extend this mix');
+      setPreviewError(err instanceof Error ? err.message : 'Could not extend this mix');
     } finally {
       setExtending(false);
     }
@@ -422,6 +429,12 @@ function AlbumMintModal({
               />
               <p className="text-sm text-blue-300">{progress?.label}</p>
             </div>
+          )}
+          {previewError && (
+            <p className="text-sm text-amber-400" role="status">
+              Track list unavailable: {previewError}
+              {progress ? ' — the bake is still running.' : ''}
+            </p>
           )}
           {error && (
             <p className="text-sm text-red-400" role="alert">
