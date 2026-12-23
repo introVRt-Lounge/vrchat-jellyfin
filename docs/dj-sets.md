@@ -211,9 +211,17 @@ docker run -d --name dj-analyze --restart unless-stopped \
   ghcr.io/introvrt-lounge/vrchat-jellyfin-dj-analyze:master
 ```
 
-`docker-compose.yml` already defines that service, so a compose deployment
-gets one without doing anything. To add a second host, run the command above
-on it and list both in `DJ_ANALYZE_URLS`:
+`docker-compose.yml` and `docker-compose.prod.yml` define that service, so
+those deployments get one without doing anything. `docker-compose.local.yml`
+does not: it runs with `network_mode: host`, where `dj-analyze` would not
+resolve, so point `DJ_ANALYZE_URL` at a real address there. The image is
+built for amd64 only - on arm64, use the from-source path below.
+
+Set `DJ_ANALYZE_TOKEN`. With it empty the analyser serves anyone who can reach
+it, and one request costs about 90 seconds of CPU.
+
+To add a second host, run the command above on it and list both in
+`DJ_ANALYZE_URLS`:
 
 ```
 DJ_ANALYZE_URLS=http://dj-analyze:8768,http://192.168.86.79:8768

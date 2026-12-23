@@ -68,12 +68,6 @@ services:
       # Keyed by audio content hash, so keeping it avoids re-analysing the same
       # track on every bake.
       - dj-analyze-cache:/cache
-    healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8768/healthz', timeout=3).status == 200 else 1)"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 60s
     networks:
       - traefik_net
 

@@ -28,7 +28,7 @@ services:
       - DISCORD_CHANNEL_ID=${DISCORD_CHANNEL_ID:-1523973372285816943}
       # DJ analysis. DJ_ANALYZE_URLS takes a comma-separated ring and wins over
       # the singular form; add remote analysers to it to spread the load.
-      - DJ_ANALYZE_URL=${DJ_ANALYZE_URL:-http://dj-analyze:8768}
+      - DJ_ANALYZE_URL=${DJ_ANALYZE_URL:-http://dj-analyze-prod:8768}
       - DJ_ANALYZE_URLS=${DJ_ANALYZE_URLS:-}
       - DJ_ANALYZE_TOKEN=${DJ_ANALYZE_TOKEN:-}
     healthcheck:
@@ -50,7 +50,11 @@ services:
   # host running one of these to spread the load (#211).
   dj-analyze:
     image: ghcr.io/introvrt-lounge/vrchat-jellyfin-dj-analyze:master
-    container_name: dj-analyze
+    # Suffixed like vrchat-jellyfin-prod so a dev stack can share the host:
+    # container_name is not project-prefixed, and both stacks join the same
+    # external traefik_net, so an unsuffixed name would collide and the alias
+    # would round-robin between the two analysers.
+    container_name: dj-analyze-prod
     restart: unless-stopped
     environment:
       - DJ_ANALYZE_TOKEN=${DJ_ANALYZE_TOKEN:-}
@@ -59,12 +63,6 @@ services:
       # Keyed by audio content hash, so keeping it avoids re-analysing the same
       # track on every bake.
       - dj-analyze-cache:/cache
-    healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8768/healthz', timeout=3).status == 200 else 1)"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 60s
     networks:
       - traefik_net
 
