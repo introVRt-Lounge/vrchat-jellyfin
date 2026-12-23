@@ -7,6 +7,7 @@ import SeasonPage from './pages/SeasonPage';
 import ItemPage from './pages/ItemPage';
 import ListenLibrariesPage from './pages/ListenLibrariesPage';
 import ListenLibraryPage from './pages/ListenLibraryPage';
+import BuildMixPage from './pages/BuildMixPage';
 import AlbumPage from './pages/AlbumPage';
 import WatchTogetherPage from './pages/WatchTogetherPage';
 import { SiteConfigProvider } from './SiteConfigContext';
@@ -60,6 +61,10 @@ function App() {
             <Route
               path="/listen/:libraryId"
               element={listenOn ? <ListenLibraryPage /> : <Navigate to="/" replace />}
+            />
+            <Route
+              path="/listen/:libraryId/mix"
+              element={listenOn ? <BuildMixPage /> : <Navigate to="/" replace />}
             />
             <Route
               path="/album/:albumId"

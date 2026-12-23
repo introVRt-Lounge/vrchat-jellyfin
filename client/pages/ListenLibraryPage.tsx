@@ -265,6 +265,12 @@ function ListenLibraryPage() {
             >
               Start genre mix
             </Button>
+            <Button
+              variant="bordered"
+              onPress={() => navigate(`/listen/${libraryId}/mix`)}
+            >
+              Build a mix
+            </Button>
           </div>
         )}
         <MixCartPastePanel libraryId={libraryId} />

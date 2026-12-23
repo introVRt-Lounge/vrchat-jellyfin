@@ -1,0 +1,282 @@
+const { describe, it, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+
+const {
+    closeTrackIndex,
+    collapseDuplicates,
+    ftsQuery,
+    indexState,
+    indexedGenres,
+    openTrackIndex,
+    replaceLibraryTracks,
+    searchTracks,
+    trackIndexPath,
+} = require("../dist/audio/trackIndex");
+const { rebuildTrackIndex, indexProgress } = require("../dist/audio/trackIndexBuild");
+const { previewArgs, previewWindow, WADSWORTH } = require("../dist/audio/trackPreview");
+
+const LIB = "lib1";
+const ticks = (seconds) => seconds * 10_000_000;
+
+function track(over = {}) {
+    return {
+        itemId: "t1",
+        libraryId: LIB,
+        name: "Blue Monday",
+        artist: "New Order",
+        album: "Power, Corruption & Lies",
+        albumId: "a1",
+        genres: ["Synth-pop"],
+        year: 1983,
+        runtimeTicks: ticks(428),
+        playCount: 0,
+        favorite: false,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        ...over,
+    };
+}
+
+before(() => {
+    process.env.LISTEN_INDEX_PATH = ":memory:";
+    openTrackIndex(":memory:");
+    replaceLibraryTracks(LIB, [
+        track(),
+        track({ itemId: "t2", name: "Love Will Tear Us Apart", artist: "Joy Division", album: "Substance", genres: ["Post-Punk"], year: 1980, playCount: 9 }),
+        track({ itemId: "t3", name: "Blue Monday", artist: "New Order", album: "Singles", runtimeTicks: ticks(220), genres: ["Synth-pop"] }),
+        track({ itemId: "t4", name: "Atmosphere", artist: "Joy Division", album: "Substance", genres: ["Post-Punk", "Gothic"], year: 1980, favorite: true }),
+        track({ itemId: "t5", name: "Bizarre Love Triangle", artist: "New Order", album: "Brotherhood", genres: ["Synth-pop"], year: 1986, playCount: 3 }),
+        track({ itemId: "other", libraryId: "lib2", name: "Blue Monday", artist: "Orgy" }),
+    ].filter((row) => row.libraryId === LIB));
+    replaceLibraryTracks("lib2", [track({ itemId: "other", libraryId: "lib2", name: "Blue Monday", artist: "Orgy" })]);
+});
+
+after(() => closeTrackIndex());
+
+describe("typing into the index", () => {
+    it("matches on a prefix, so results arrive mid-word", () => {
+        const hits = searchTracks({ libraryId: LIB, q: "blu" });
+        assert.ok(hits.length > 0, "a three-letter prefix must match");
+        assert.equal(hits[0].name, "Blue Monday");
+    });
+
+    it("narrows as you keep typing rather than widening", () => {
+        const two = searchTracks({ libraryId: LIB, q: "b" }).length;
+        const more = searchTracks({ libraryId: LIB, q: "bizarre love" }).length;
+        assert.ok(more <= two, "extra tokens must AND, not OR");
+        assert.equal(searchTracks({ libraryId: LIB, q: "bizarre love" })[0].name, "Bizarre Love Triangle");
+    });
+
+    it("searches artist and album, not only title", () => {
+        assert.ok(searchTracks({ libraryId: LIB, q: "joy divis" }).length >= 2);
+        assert.ok(searchTracks({ libraryId: LIB, q: "brotherhood" }).some((r) => r.name === "Bizarre Love Triangle"));
+    });
+
+    it("stays inside the requested library", () => {
+        const hits = searchTracks({ libraryId: LIB, q: "blue monday" });
+        assert.equal(hits.some((r) => r.artist === "Orgy"), false);
+        assert.equal(searchTracks({ libraryId: "lib2", q: "blue" })[0].artist, "Orgy");
+    });
+
+    it("survives punctuation a song title can carry", () => {
+        // A stray quote is phrase syntax to FTS5 - unescaped it is a crash, not a search.
+        for (const q of ['don"t', "ain't", "rock*", "a:b", "(parens)", "-dash"]) {
+            assert.doesNotThrow(() => searchTracks({ libraryId: LIB, q }), `query broke on ${q}`);
+        }
+    });
+
+    it("builds a prefix query that ANDs its tokens", () => {
+        assert.equal(ftsQuery("blue monday"), '"blue"* AND "monday"*');
+        assert.equal(ftsQuery("  "), null);
+        assert.equal(ftsQuery('he said "no"'), '"he"* AND "said"* AND "no"*');
+    });
+});
+
+describe("duplicate copies", () => {
+    it("collapses the same artist and title, keeping the longest copy", () => {
+        const hits = searchTracks({ libraryId: LIB, q: "blue monday" });
+        const blue = hits.filter((r) => r.name === "Blue Monday");
+        assert.equal(blue.length, 1, "two copies must collapse to one row");
+        assert.equal(blue[0].itemId, "t1", "the 7:08 copy beats the 3:40 one");
+        assert.equal(blue[0].copies, 2, "and the row says how many copies exist");
+    });
+
+    it("collapses case-insensitively and leaves distinct tracks alone", () => {
+        const rows = collapseDuplicates([
+            { itemId: "a", artist: "New Order", name: "Blue Monday", runtimeTicks: 10, copies: 1 },
+            { itemId: "b", artist: "new order", name: "blue monday", runtimeTicks: 99, copies: 1 },
+            { itemId: "c", artist: "New Order", name: "Temptation", runtimeTicks: 50, copies: 1 },
+        ]);
+        assert.equal(rows.length, 2);
+        assert.equal(rows.find((r) => r.name.toLowerCase() === "blue monday").itemId, "b");
+    });
+});
+
+describe("facets", () => {
+    it("filters by genre exactly, not by substring", () => {
+        const punk = searchTracks({ libraryId: LIB, genre: "Post-Punk" });
+        assert.equal(punk.length, 2);
+        assert.ok(punk.every((r) => r.genres.includes("Post-Punk")));
+        assert.equal(searchTracks({ libraryId: LIB, genre: "Punk" }).length, 0);
+    });
+
+    it("combines a genre filter with typed text", () => {
+        const hits = searchTracks({ libraryId: LIB, q: "atmos", genre: "Gothic" });
+        assert.equal(hits.length, 1);
+        assert.equal(hits[0].name, "Atmosphere");
+        assert.equal(searchTracks({ libraryId: LIB, q: "atmos", genre: "Synth-pop" }).length, 0);
+    });
+
+    it("counts tracks per genre so the facet can lead with the useful ones", () => {
+        const genres = indexedGenres(LIB);
+        const synth = genres.find((g) => g.genre === "Synth-pop");
+        assert.equal(synth.tracks, 3);
+        assert.ok(genres[0].tracks >= genres[genres.length - 1].tracks, "ordered by count");
+    });
+
+    it("sorts by play count and by recency on request", () => {
+        assert.equal(searchTracks({ libraryId: LIB, sort: "played" })[0].name, "Love Will Tear Us Apart");
+        assert.ok(searchTracks({ libraryId: LIB, sort: "recent" }).length > 0);
+    });
+
+    it("carries the signals a mix picker actually filters on", () => {
+        const row = searchTracks({ libraryId: LIB, q: "atmosphere" })[0];
+        assert.equal(row.favorite, true);
+        assert.equal(row.year, 1980);
+        assert.deepEqual(row.genres, ["Gothic", "Post-Punk"]);
+    });
+});
+
+describe("rebuilding", () => {
+    it("swaps the library in one transaction and records what it holds", () => {
+        const state = indexState(LIB);
+        assert.equal(state.status, "ready");
+        assert.equal(state.trackCount, 5);
+        assert.ok(state.builtAt);
+    });
+
+    it("replaces rather than accumulates, so deletions actually disappear", () => {
+        replaceLibraryTracks("lib3", [track({ itemId: "x1", libraryId: "lib3", name: "Gone Soon" })]);
+        assert.equal(searchTracks({ libraryId: "lib3", q: "gone" }).length, 1);
+        replaceLibraryTracks("lib3", []);
+        assert.equal(searchTracks({ libraryId: "lib3", q: "gone" }).length, 0);
+        assert.equal(indexState("lib3").trackCount, 0);
+    });
+
+    it("pages through the source and reports progress", async () => {
+        const pager = async (libraryId, onPage) => {
+            onPage([{ ...track({ itemId: "p1", name: "Paged One" }), libraryId: undefined }], 0);
+            onPage([{ ...track({ itemId: "p2", name: "Paged Two" }), libraryId: undefined }], 1);
+            return 2;
+        };
+        const progress = await rebuildTrackIndex("lib4", pager);
+        assert.equal(progress.running, false);
+        assert.equal(indexState("lib4").trackCount, 2);
+        assert.equal(searchTracks({ libraryId: "lib4", q: "paged" }).length, 2);
+    });
+
+    it("leaves a usable index behind when a rebuild fails", async () => {
+        const before = indexState(LIB).trackCount;
+        await assert.rejects(
+            rebuildTrackIndex(LIB, async () => {
+                throw new Error("Jellyfin went away");
+            }),
+        );
+        assert.equal(indexState(LIB).trackCount, before, "the previous index must survive");
+        assert.equal(indexState(LIB).status, "ready");
+        assert.ok(searchTracks({ libraryId: LIB, q: "blue" }).length > 0);
+    });
+});
+
+describe("preview window", () => {
+    it("starts at the Wadsworth point, not at the intro", () => {
+        const w = previewWindow(ticks(300));
+        assert.equal(WADSWORTH, 0.3);
+        assert.equal(w.startSeconds, 90);
+        assert.equal(w.durationSeconds, 24);
+    });
+
+    it("keeps the window inside a short track", () => {
+        // 40s track: 30% is 12s, and 12+24 would run 36s past nothing.
+        const w = previewWindow(ticks(40));
+        assert.ok(w.startSeconds + w.durationSeconds <= 40 + 0.01, "window must fit the track");
+        assert.equal(w.startSeconds, 12);
+    });
+
+    it("never asks for a negative start on a very short track", () => {
+        const w = previewWindow(ticks(8));
+        assert.ok(w.startSeconds >= 0);
+        assert.ok(w.durationSeconds > 0);
+        assert.ok(w.startSeconds + w.durationSeconds <= 8.01);
+    });
+
+    it("falls back when the runtime is unknown", () => {
+        const w = previewWindow(null);
+        assert.equal(w.startSeconds, 0);
+        assert.equal(w.durationSeconds, 24);
+    });
+
+    it("seeks before decoding, or a long track takes seconds to audition", () => {
+        const args = previewArgs("http://jellyfin/audio", previewWindow(ticks(600)));
+        assert.ok(args.indexOf("-ss") < args.indexOf("-i"), "-ss must precede -i for an input seek");
+        assert.equal(args[args.length - 1], "pipe:1");
+        assert.ok(args.includes("-vn"));
+    });
+});
+
+
+const fs = require("node:fs");
+const path = require("node:path");
+const read = (rel) => fs.readFileSync(path.join(__dirname, "..", rel), "utf8");
+
+describe("build-a-mix surface", () => {
+    const page = read("client/pages/BuildMixPage.tsx");
+    const server = read("src/webserver/index.ts");
+
+    it("searches the local index, not Jellyfin, so typing is cheap", () => {
+        assert.match(server, /app\.get\("\/music\/:libraryId\/search"/);
+        assert.match(page, /\/music\/\$\{libraryId\}\/search\?/);
+    });
+
+    it("gives 828 genres a text box instead of a dropdown", () => {
+        assert.match(page, /Autocomplete/);
+        assert.match(page, /\/index\/genres/);
+        assert.match(server, /app\.get\("\/music\/:libraryId\/index\/genres"/);
+    });
+
+    it("drives from the keyboard: arrows move, Enter adds, Ctrl+Enter auditions", () => {
+        assert.match(page, /ArrowDown/);
+        assert.match(page, /ArrowUp/);
+        assert.match(page, /e\.ctrlKey \|\| e\.metaKey/);
+        assert.match(page, /searchRef\.current\?\.focus\(\)/);
+    });
+
+    it("keeps the shortlist in the URL so Back returns to it", () => {
+        assert.match(page, /useSearchParams/);
+        assert.match(page, /\{ replace: true \}/);
+    });
+
+    it("auditions from the Wadsworth point", () => {
+        assert.match(server, /app\.get\("\/tracks\/:trackId\/preview"/);
+        assert.match(page, /\/tracks\/\$\{row\.itemId\}\/preview/);
+        assert.match(server, /previewWindow\(audio\.track\.runtimeTicks\)/);
+    });
+
+    it("shows the signals a picker uses, and the duplicate count", () => {
+        assert.match(page, /row\.playCount/);
+        assert.match(page, /row\.favorite/);
+        assert.match(page, /copies > 1/);
+        assert.match(page, /row\.genres\.slice/);
+    });
+
+    it("treats target length as an input, not a readout", () => {
+        assert.match(page, /slot-budget/);
+        assert.match(page, /left, \{fits\} of these fit/);
+    });
+
+    it("serves the deep route on a hard refresh", () => {
+        const { isSpaClientPath } = require("../dist/webserver/spaFallback");
+        assert.equal(isSpaClientPath("/listen/abc123/mix"), true);
+        assert.equal(isSpaClientPath("/music/abc123/search"), false);
+        assert.match(server, /app\.get\("\/listen\/:libraryId\/mix", requireSiteFeature\("listen"\)/);
+    });
+});
