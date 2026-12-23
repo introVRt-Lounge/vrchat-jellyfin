@@ -23,6 +23,13 @@ export type ListenMixWindow = {
     seed: string;
     canExtend: boolean;
     max: number;
+    /**
+     * True when ListenBrainz could not be consulted and the pool came from the
+     * local library alone. The same seed and count can therefore yield a
+     * different tracklist from a mix built while the tag radio was up, so
+     * anything that compares a proof against a pressing must check this.
+     */
+    tagRadioUnavailable?: boolean;
 };
 
 export async function buildAlbumListenMix(
@@ -99,11 +106,31 @@ export async function buildGenreListenMix(
     const genre = normalizeGenreName(genreInput);
     if (!genre) throw new Error("Genre required");
 
-    const tagRows = await fetchTagRecordings(genre, TAG_RECORDING_COUNT);
-    const preferred = await client.getTracksByRecordingMbids(
-        libraryId,
-        tagRows.map((row) => row.recordingMbid),
-    );
+    // Tag radio only ranks the pool; the local library supplies the tracks, so
+    // it can build a mix on its own. A ListenBrainz fault used to fail the whole
+    // bake - observed in production as a TLS altname error when the API briefly
+    // served a MusicBrainz certificate, which killed every genre bake until it
+    // cleared upstream. Degrade instead, and say so in the result.
+    let tagRows: Awaited<ReturnType<typeof fetchTagRecordings>> = [];
+    let tagRadioUnavailable = false;
+    try {
+        tagRows = await fetchTagRecordings(genre, TAG_RECORDING_COUNT);
+    } catch (err) {
+        // Only a failure to reach or read the tag radio degrades the mix. A
+        // programming error in our own parsing should still surface.
+        if (!isTagRadioOutage(err)) throw err;
+        tagRadioUnavailable = true;
+        console.warn(
+            `ListenBrainz tag radio unavailable for "${genre}"; building from the local library only:`,
+            err instanceof Error ? err.message : err,
+        );
+    }
+    const preferred = tagRows.length
+        ? await client.getTracksByRecordingMbids(
+              libraryId,
+              tagRows.map((row) => row.recordingMbid),
+          )
+        : [];
     const filler = await client.getLocalGenreTracks(libraryId, genre, MIX_MAX * 2);
     const pool = assembleGenreMix({
         preferred,
@@ -125,5 +152,18 @@ export async function buildGenreListenMix(
         seed: options.seed,
         canExtend: tracks.length < Math.min(MIX_MAX, pool.length),
         max: Math.min(MIX_MAX, pool.length),
+        ...(tagRadioUnavailable ? { tagRadioUnavailable: true } : {}),
     };
+}
+
+/**
+ * A reachability or response failure from the tag radio, as opposed to a bug on
+ * our side of the call. fetchTagRecordings throws plain Errors for a bad HTTP
+ * status and node-fetch FetchErrors for transport faults; both mean the pool
+ * has to come from the library instead. A TypeError and friends mean we broke
+ * something and should not be papered over.
+ */
+function isTagRadioOutage(err: unknown): boolean {
+    if (!(err instanceof Error)) return false;
+    return !(err instanceof TypeError || err instanceof RangeError || err instanceof ReferenceError);
 }

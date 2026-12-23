@@ -349,17 +349,28 @@ export function assembleGenreMix(opts: {
 type TagTransport = (url: string, init: RequestInit) => Promise<Response>;
 let tagTransport: TagTransport | null = null;
 const tagCache = new Map<string, { at: number; rows: TagRecording[] }>();
+/**
+ * Remember an outage, not just a success. Four attempts against a dead host
+ * burn 4 x 25 s of timeout plus backoff, so without this every preview and
+ * every bake pays ~100 s again to learn what the last one already found out.
+ * Short enough that a recovered tag radio is picked up on the next mix.
+ */
+const tagFailureCache = new Map<string, { at: number; error: Error }>();
+const TAG_FAILURE_CACHE_MS = 60 * 1000;
 
 /** Test seam. Production always uses node-fetch. */
 export function setTagRecordingTransportForTests(transport: TagTransport | null): void {
     tagTransport = transport;
     tagCache.clear();
+    tagFailureCache.clear();
 }
 
 export async function fetchTagRecordings(tag: string, count = 100): Promise<TagRecording[]> {
     const key = `${tag.toLowerCase()}:${count}`;
     const cached = tagCache.get(key);
     if (cached && Date.now() - cached.at < LISTENBRAINZ_CACHE_MS) return cached.rows;
+    const failed = tagFailureCache.get(key);
+    if (failed && Date.now() - failed.at < TAG_FAILURE_CACHE_MS) throw failed.error;
 
     const url =
         `${LISTENBRAINZ_API}/1/lb-radio/tags` +
@@ -392,9 +403,20 @@ export async function fetchTagRecordings(tag: string, count = 100): Promise<TagR
                     : 0;
             const retryable =
                 transientListenBrainzError(error) || status === 502 || status === 503 || status === 504;
-            if (!retryable || attempt === LISTENBRAINZ_ATTEMPTS) throw error;
+            if (!retryable || attempt === LISTENBRAINZ_ATTEMPTS) {
+                rememberTagFailure(key, error);
+                throw error;
+            }
             if (!tagTransport) await sleep(300 * attempt);
         }
     }
+    rememberTagFailure(key, lastError);
     throw lastError;
+}
+
+function rememberTagFailure(key: string, error: unknown): void {
+    tagFailureCache.set(key, {
+        at: Date.now(),
+        error: error instanceof Error ? error : new Error(String(error)),
+    });
 }
