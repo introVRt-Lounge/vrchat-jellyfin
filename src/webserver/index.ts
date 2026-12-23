@@ -57,6 +57,20 @@ import {
 } from "../audio/listenCartResolve";
 import { buildAlbumListenMix, buildGenreListenMix } from "../audio/listenMixBuild";
 import { bakedAudioFilePath, isBakedAudioProxy, isSafeBakedPath } from "../audio/bakedStream";
+import {
+    indexState,
+    indexedGenres,
+    searchTracks,
+} from "../audio/trackIndex";
+import {
+    indexProgress,
+    startTrackIndexRebuild,
+    type LibraryTrackPager,
+} from "../audio/trackIndexBuild";
+import { previewArgs, previewWindow } from "../audio/trackPreview";
+import { ffmpegBinary } from "../audio/albumBake";
+import { spawn } from "child_process";
+
 import { parseAlbumListQuery } from "../jellyfin/albumListQuery";
 import { composeBakeKey, findReusableBake } from "../audio/bakeReuse";
 import {
@@ -83,6 +97,9 @@ import WatchTogetherStore from "../watchTogether/sessionStore";
 import { registerWatchTogetherRoutes, bindFanoutPlaylistToSessions } from "../watchTogether/httpRoutes";
 import { attachWatchTogetherWs } from "../watchTogether/wsServer";
 // SPA deep-link routes below mirror client/App.tsx.
+/** The index's one link to Jellyfin, kept narrow so the builder stays testable. */
+const indexPager: LibraryTrackPager = (libraryId, onPage) =>
+    client.pageLibraryTracksForIndex(libraryId, onPage);
 
 const app = express();
 
@@ -255,6 +272,96 @@ app.get("/music/:libraryId/albums", requireJellyfin, async (req, res) => {
     } catch (error) {
         logJellyfinError("Error fetching music albums:", error);
         res.status(500).json({ error: "Failed to fetch albums" });
+    }
+});
+
+/**
+ * Mix building runs off the local index, not Jellyfin.
+ *
+ * Measured before this existed: "love" took 8.6s and "a" took 7.0s against
+ * Jellyfin, and those are the prefixes you pass through on the way to a word.
+ * Local FTS5 answers in milliseconds, which is what makes typing usable.
+ */
+app.get("/music/:libraryId/search", requireJellyfin, (req, res) => {
+    const { libraryId } = req.params;
+    const state = indexState(libraryId);
+    if (state.status !== "ready" && state.trackCount === 0) {
+        // Nothing to search yet - start building and say so rather than 500.
+        startTrackIndexRebuild(libraryId, indexPager);
+        res.json({
+            tracks: [],
+            index: { ...state, building: true, scanned: indexProgress(libraryId)?.scanned ?? 0 },
+        });
+        return;
+    }
+    const sortParam = typeof req.query.sort === "string" ? req.query.sort : "";
+    const tracks = searchTracks({
+        libraryId,
+        q: typeof req.query.q === "string" ? req.query.q : undefined,
+        genre: typeof req.query.genre === "string" && req.query.genre ? req.query.genre : undefined,
+        limit: Number(req.query.limit) || 60,
+        sort: sortParam === "recent" || sortParam === "played" ? sortParam : "relevance",
+    });
+    res.json({
+        tracks,
+        index: { ...state, building: Boolean(indexProgress(libraryId)?.running) },
+    });
+});
+
+/** Genres with track counts, so the facet can be ordered by usefulness. */
+app.get("/music/:libraryId/index/genres", requireJellyfin, (req, res) => {
+    res.json({ genres: indexedGenres(req.params.libraryId) });
+});
+
+app.get("/music/:libraryId/index", requireJellyfin, (req, res) => {
+    const progress = indexProgress(req.params.libraryId);
+    res.json({
+        ...indexState(req.params.libraryId),
+        building: Boolean(progress?.running),
+        scanned: progress?.scanned ?? 0,
+        error: progress?.error,
+    });
+});
+
+app.post("/music/:libraryId/index", requireJellyfin, (req, res) => {
+    const progress = startTrackIndexRebuild(req.params.libraryId, indexPager);
+    res.status(202).json({ ...indexState(req.params.libraryId), building: true, scanned: progress.scanned });
+});
+
+/**
+ * Audition snippet, cut from the Wadsworth point rather than 0:00 - an intro
+ * tells you nothing about whether a track belongs in a set.
+ */
+app.get("/tracks/:trackId/preview", requireJellyfin, async (req, res) => {
+    try {
+        const audio = await client.getAudioTrack(req.params.trackId);
+        if (!audio) {
+            res.status(404).json({ error: "Track not found" });
+            return;
+        }
+        const window = previewWindow(audio.track.runtimeTicks);
+        const args = previewArgs(client.buildStaticAudioUrl(req.params.trackId), window);
+        res.setHeader("Content-Type", "audio/mpeg");
+        res.setHeader("Cache-Control", "private, max-age=300");
+        res.setHeader("X-Preview-Start", String(window.startSeconds));
+        const ff = spawn(ffmpegBinary(), args, { stdio: ["ignore", "pipe", "pipe"] });
+        let stderr = "";
+        ff.stderr.on("data", (chunk) => {
+            stderr += String(chunk);
+        });
+        ff.stdout.pipe(res);
+        ff.on("error", () => {
+            if (!res.headersSent) res.status(502).json({ error: "Preview failed" });
+            else res.end();
+        });
+        ff.on("close", (code) => {
+            if (code !== 0 && stderr) console.warn(`Preview ffmpeg exit ${code}: ${stderr.slice(-200)}`);
+            res.end();
+        });
+        req.on("close", () => ff.kill("SIGKILL"));
+    } catch (error) {
+        logJellyfinError("Error building track preview:", error);
+        if (!res.headersSent) res.status(500).json({ error: "Preview failed" });
     }
 });
 
@@ -898,6 +1005,7 @@ app.get("/season/:seasonId", sendSpaShell);
 app.get("/item/:itemId", sendSpaShell);
 app.get("/listen", requireSiteFeature("listen"), sendSpaShell);
 app.get("/listen/:libraryId", requireSiteFeature("listen"), sendSpaShell);
+app.get("/listen/:libraryId/mix", requireSiteFeature("listen"), sendSpaShell);
 app.get("/album/:albumId", requireSiteFeature("listen"), sendSpaShell);
 app.get("/w/:sessionId", (req, res) => {
     res.setHeader("Referrer-Policy", "no-referrer");

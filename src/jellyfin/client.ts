@@ -729,6 +729,79 @@ export default class JellyfinClient {
         return rows;
     }
 
+    /**
+     * Page every audio item in a library for the local search index.
+     *
+     * Deliberately slow and deliberately once: this is the 109s full pull, run
+     * as a background job so interactive search never waits on Jellyfin again.
+     * Pulls the fields a mix builder actually filters on - genre, year, play
+     * count, favourite, date added - which the lighter queries skip.
+     */
+    public async pageLibraryTracksForIndex(
+        libraryId: string,
+        onPage: (
+            rows: Array<{
+                itemId: string;
+                name: string | null;
+                artist: string | null;
+                album: string | null;
+                albumId: string | null;
+                genres: string[];
+                year: number | null;
+                runtimeTicks: number | null;
+                playCount: number;
+                favorite: boolean;
+                createdAt: string | null;
+            }>,
+            scanned: number,
+        ) => void,
+    ): Promise<number> {
+        let startIndex = 0;
+        let scanned = 0;
+        while (true) {
+            const response = await getItemsApi(this._api).getItems({
+                userId: this.userId!,
+                parentId: libraryId,
+                recursive: true,
+                includeItemTypes: [BaseItemKind.Audio],
+                limit: ITEM_PAGE_SIZE,
+                startIndex,
+                fields: [ItemFields.Genres, ItemFields.ParentId, ItemFields.DateCreated],
+                enableTotalRecordCount: true,
+            });
+            const items = response.data.Items || [];
+            onPage(
+                items
+                    .filter((item) => item.Id)
+                    .map((item) => ({
+                        itemId: item.Id!,
+                        name: item.Name ?? null,
+                        artist: (item.AlbumArtist || item.Artists?.[0] || null) as string | null,
+                        album: (item.Album as string) ?? null,
+                        albumId: item.AlbumId || item.ParentId || null,
+                        genres: Array.isArray(item.Genres) ? item.Genres.filter(Boolean) : [],
+                        year: typeof item.ProductionYear === "number" ? item.ProductionYear : null,
+                        runtimeTicks:
+                            typeof item.RunTimeTicks === "number" ? item.RunTimeTicks : null,
+                        playCount: Number(item.UserData?.PlayCount || 0),
+                        favorite: Boolean(item.UserData?.IsFavorite),
+                        createdAt: (item.DateCreated as string) ?? null,
+                    })),
+                scanned,
+            );
+            scanned += items.length;
+            const next = nextItemPageStart(
+                startIndex,
+                items.length,
+                ITEM_PAGE_SIZE,
+                response.data.TotalRecordCount,
+            );
+            if (next == null) break;
+            startIndex = next;
+        }
+        return scanned;
+    }
+
     /** Resolve a hand-picked running order; the caller's id order is the bake order. */
     public async getAudioTracksByIds(trackIds: string[]): Promise<MixTrack[]> {
         if (!trackIds.length) return [];
