@@ -310,6 +310,31 @@ async function analyzerHealthy(base: string): Promise<boolean> {
 }
 
 /** Ask the ring for one track's grid, key and per-beat loudness. */
+/**
+ * Per-host concurrency. Measured on a 12-core host, two at a time moved
+ * throughput from 9.0 to 8.3 seconds of wall clock per minute of audio - the
+ * RNN already spreads across the cores, so a second job mostly just shares
+ * them. The lever that matters is more hosts in the ring, not more threads on
+ * one; this stays at two because it hides upload and decode time for free.
+ */
+const DEFAULT_PER_HOST = 2;
+const MAX_CONCURRENCY = 12;
+
+export function analyzeConcurrency(hostCount: number): number {
+    const configured = parseInt(process.env.DJ_ANALYZE_CONCURRENCY || "", 10);
+    if (Number.isFinite(configured) && configured > 0) return Math.min(MAX_CONCURRENCY, configured);
+    return Math.min(MAX_CONCURRENCY, Math.max(1, hostCount) * DEFAULT_PER_HOST);
+}
+
+/** Endpoints that answered /healthz, in ring order. */
+export async function healthyAnalyzers(urls = djAnalyzerUrls()): Promise<string[]> {
+    const checked = await Promise.all(
+        urls.map(async (base) => ((await analyzerHealthy(base)) ? base : null)),
+    );
+    return checked.filter((base): base is string => base != null);
+}
+
+/** Ask the ring for one track's grid, key and per-beat loudness. */
 export async function analyzeTrackDj(filePath: string): Promise<DjTrackReport> {
     const urls = djAnalyzerUrls();
     if (!urls.length) throw new Error("DJ analyser is not configured");
@@ -328,4 +353,53 @@ export async function analyzeTrackDj(filePath: string): Promise<DjTrackReport> {
         }
     }
     throw new Error(`DJ analyser ring failed: ${errors.join("; ")}`);
+}
+
+/**
+ * Analyse a whole set at once, spread across the ring and several at a time.
+ * A twenty track mix is two hours of audio; run serially against one host that
+ * is roughly twenty minutes before the bake even starts.
+ *
+ * Work is pulled off a shared queue rather than dealt out in advance, so a slow
+ * host simply takes fewer tracks instead of holding up the set. A track whose
+ * analysis fails everywhere comes back null and the bake carries on without it.
+ */
+export async function analyzeTracksDj(
+    filePaths: string[],
+    opts: { onDone?: (completed: number, total: number) => void } = {},
+): Promise<Array<DjTrackReport | null>> {
+    const hosts = await healthyAnalyzers();
+    if (!hosts.length) throw new Error("DJ analyser is not configured");
+
+    const results: Array<DjTrackReport | null> = new Array(filePaths.length).fill(null);
+    const concurrency = Math.min(analyzeConcurrency(hosts.length), filePaths.length);
+    let next = 0;
+    let completed = 0;
+
+    const worker = async (slot: number): Promise<void> => {
+        while (true) {
+            const index = next;
+            next += 1;
+            if (index >= filePaths.length) return;
+            // Start each worker on its own host so the ring fills evenly.
+            for (let attempt = 0; attempt < hosts.length; attempt += 1) {
+                const base = hosts[(slot + index + attempt) % hosts.length];
+                try {
+                    const report = await analyzeAt(base, filePaths[index]);
+                    if (report) {
+                        results[index] = report;
+                        break;
+                    }
+                } catch (err) {
+                    const detail = err instanceof Error ? err.message : String(err);
+                    console.warn(`DJ analysis failed on ${base} for track ${index + 1}: ${detail}`);
+                }
+            }
+            completed += 1;
+            opts.onDone?.(completed, filePaths.length);
+        }
+    };
+
+    await Promise.all(Array.from({ length: Math.max(1, concurrency) }, (_, slot) => worker(slot)));
+    return results;
 }

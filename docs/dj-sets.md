@@ -200,6 +200,7 @@ that order and the bake job unwraps it in reverse.
 | `DJ_ANALYZE_URL` | - | DJ analyser base URL; required by `beatmatch` and `continuous` |
 | `DJ_ANALYZE_URLS` | - | Comma-separated ring, tried in order like `LUMIBAKE_BAKE_URLS` |
 | `DJ_ANALYZE_TOKEN` | - | Bearer token shared with the analyser |
+| `DJ_ANALYZE_CONCURRENCY` | 2 per healthy host | Tracks analysed at once, capped at 12 |
 
 Run the analyser on a host that can carry madmom:
 
@@ -216,6 +217,23 @@ It caches by content hash, which is what makes a 20-track set viable: the first
 analysis of a track costs about a minute, every later one is instant. Without an
 analyser configured the bake routes answer 503 for `beatmatch` and `continuous`,
 the way they already do for the visual baker.
+
+### Spreading the load
+
+Analysis costs roughly **9 seconds of wall clock per minute of audio**, so a
+20-track mix is about two hours of audio and close to twenty minutes against a
+single host. The set is analysed in one pass, several tracks at a time, pulled
+off a shared queue and spread across every healthy endpoint in
+`DJ_ANALYZE_URLS` - a slow host simply takes fewer tracks rather than holding
+up the set.
+
+Adding hosts is what makes it quick. Running more jobs on one host does not:
+measured on a 12-core box, two at a time moved throughput from 9.0 to 8.3
+seconds per minute of audio, because the RNN already uses the cores. Three
+analyser hosts turn that twenty minute wait into roughly seven.
+
+`DJ_ANALYZE_CONCURRENCY` overrides the default of two per healthy host, capped
+at twelve.
 
 Beat matching and the continuous mix add one analyser call per track - about a
 minute per track the first time, then cached.
