@@ -45,7 +45,7 @@ describe("ledger entries", () => {
     it("records the manifest actually pressed, not only what was requested", () => {
         const entry = ledgerEntryFromJob(job());
         assert.deepEqual(entry.requested.map((t) => t.itemId), ["t1", "t2", "t3"]);
-        assert.deepEqual(entry.pressed.map((t) => t.itemId), ["t1", "t3"]);
+        assert.deepEqual(entry.recorded.map((t) => t.itemId), ["t1", "t3"]);
         assert.deepEqual(entry.skipped.map((t) => t.name), ["Interlude"]);
     });
 
@@ -118,9 +118,9 @@ describe("an entry outlives its capability", () => {
 
     it("orders newest first and caps the page", () => {
         const rows = [
-            { ...entry, id: "a", pressedAt: "2026-12-19T10:00:00.000Z" },
-            { ...entry, id: "b", pressedAt: "2026-12-21T10:00:00.000Z" },
-            { ...entry, id: "c", pressedAt: "2026-12-20T10:00:00.000Z" },
+            { ...entry, id: "a", recordedAt: "2026-12-19T10:00:00.000Z" },
+            { ...entry, id: "b", recordedAt: "2026-12-21T10:00:00.000Z" },
+            { ...entry, id: "c", recordedAt: "2026-12-20T10:00:00.000Z" },
         ];
         assert.deepEqual(recentEntries(rows, 2).map((r) => r.id), ["b", "c"]);
         assert.equal(LEDGER_MAX_ENTRIES, 200);
@@ -148,12 +148,12 @@ describe("ledger store", () => {
 describe("ledger wiring", () => {
     const server = read("src/webserver/index.ts");
     const jobs = read("src/audio/audioJobs.ts");
-    const shelf = read("client/components/RecentPressingsShelf.tsx");
+    const shelf = read("client/components/RecentTapesShelf.tsx");
 
     it("records from the job lifecycle, so every bake path lands in history", () => {
         assert.match(jobs, /recordFinishedJob\(jobId\)/);
         assert.match(jobs, /recorder: AudioJobRecorder/);
-        assert.match(server, /recorder: recordPressing/);
+        assert.match(server, /recorder: recordTape/);
         // Recording on both outcomes, not just the happy one.
         assert.equal((jobs.match(/await recordFinishedJob\(jobId\);/g) || []).length, 2);
     });
@@ -166,16 +166,16 @@ describe("ledger wiring", () => {
 
     it("keeps the reuse banner and the ledger from disagreeing", () => {
         assert.match(server, /Liveness comes from the capability record either way/);
-        assert.match(server, /findPressingByKey\(bakeKey\)/);
+        assert.match(server, /findTapeByKey\(bakeKey\)/);
     });
 
     it("shows pressings with their life, and explains a dead one", () => {
-        assert.match(shelf, /Recent pressings/);
+        assert.match(shelf, /Recent tapes/);
         assert.match(shelf, /Expires in \$\{hours\} hours/);
         assert.match(shelf, /Expired/);
-        assert.match(shelf, /Press again/);
+        assert.match(shelf, /Record again/);
         assert.match(shelf, /Edit this order/);
-        assert.match(shelf, /Pressed without/);
-        assert.match(read("client/pages/ListenLibraryPage.tsx"), /<RecentPressingsShelf \/>/);
+        assert.match(shelf, /Recorded without/);
+        assert.match(read("client/pages/ListenLibraryPage.tsx"), /<RecentTapesShelf \/>/);
     });
 });

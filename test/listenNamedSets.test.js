@@ -13,8 +13,8 @@ const {
 
 const read = (relative) => fs.readFileSync(path.join(__dirname, "..", relative), "utf8");
 
-function entry(id, pressedAt, name = null) {
-    return { id, name, pressedAt, bakeKey: "cart1:a", kind: "cart", label: "Mix cart", requested: [], pressed: [], skipped: [], visualize: false, crossfadeMs: 0, proxyId: "p" + id, expiresAt: null, status: "live" };
+function entry(id, recordedAt, name = null) {
+    return { id, name, recordedAt, bakeKey: "cart1:a", kind: "cart", label: "Mix cart", requested: [], recorded: [], skipped: [], visualize: false, crossfadeMs: 0, proxyId: "p" + id, expiresAt: null, status: "live" };
 }
 
 describe("set names", () => {
@@ -88,18 +88,18 @@ describe("naming a set keeps it", () => {
 
 describe("named set wiring", () => {
     const server = read("src/webserver/index.ts");
-    const shelf = read("client/components/RecentPressingsShelf.tsx");
+    const shelf = read("client/components/RecentTapesShelf.tsx");
     const ledger = read("src/audio/listenLedger.ts");
 
     it("exposes naming and a named-only view", () => {
         assert.match(server, /app\.post\("\/listen\/ledger\/:id\/name"/);
         assert.match(server, /namedOnly: req\.query\.named === "true"/);
-        assert.match(server, /That pressing is no longer in the ledger/);
+        assert.match(server, /That tape is no longer in the ledger/);
     });
 
     it("persists through the prune that protects named sets", () => {
         assert.match(ledger, /pruneEntries\(\[\.\.\.entries\.values\(\)\], LEDGER_MAX_ENTRIES\)/);
-        assert.match(ledger, /export async function namePressing/);
+        assert.match(ledger, /export async function nameTape/);
     });
 
     it("names, renames, and clears from the shelf", () => {
@@ -111,7 +111,7 @@ describe("named set wiring", () => {
     });
 
     it("recalls a set by pressing the same order through the bake path", () => {
-        assert.match(shelf, /Press this set/);
+        assert.match(shelf, /Record this set/);
         assert.match(shelf, /streamPath="\/listen\/cart\/stream"/);
         assert.match(shelf, /trackIds: \(recall\?\.requested \|\| \[\]\)\.map\(\(track\) => track\.itemId\)/);
         assert.match(shelf, /Show named sets/);

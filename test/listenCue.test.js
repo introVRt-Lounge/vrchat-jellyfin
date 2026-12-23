@@ -143,9 +143,9 @@ describe("review as proof", () => {
 
     it("answers 'already pressed?' before the press button", () => {
         assert.match(server, /app\.get\("\/listen\/cart\/reuse"/);
-        assert.match(server, /pressedAt: reused\.createdAt\.toISOString\(\)/);
+        assert.match(server, /recordedAt: reused\.createdAt\.toISOString\(\)/);
         assert.match(panel, /\/listen\/cart\/reuse\?ids=/);
-        assert.match(panel, /Already pressed/);
+        assert.match(panel, /Already recorded/);
         assert.match(panel, /Use that link/);
     });
 
@@ -168,7 +168,7 @@ describe("review as proof", () => {
 
     it("replaces the floating dock with a summary bar that holds no rows", () => {
         assert.match(panel, /fixed bottom-0 inset-x-0/);
-        assert.match(panel, /Review &amp; press/);
+        assert.match(panel, /Review &amp; record/);
         // Rows render inside the modal, never in the bar itself.
         const bar = panel.slice(panel.indexOf("<aside"), panel.indexOf("</aside>"));
         assert.doesNotMatch(bar, /cart\.tracks\.map/);
@@ -186,7 +186,7 @@ describe("review as proof", () => {
 
     it("states the silence delta and expiry in clock terms", () => {
         assert.match(modal, /stage === 'skipped'/);
-        assert.match(modal, /Pressed without/);
+        assert.match(modal, /Recorded without/);
         assert.match(modal, /it was|they were/);
         assert.match(modal, /Anyone with this link can play it until/);
         assert.match(modal, /Copy play link/);

@@ -37,13 +37,13 @@ export type LedgerEntry = {
     label: string;
     /** The order that was asked for. */
     requested: LedgerTrack[];
-    /** The order that actually reached the file. */
-    pressed: LedgerTrack[];
+    /** The order that actually reached the tape. */
+    recorded: LedgerTrack[];
     skipped: LedgerTrack[];
     visualize: boolean;
     crossfadeMs: number;
     proxyId: string | null;
-    pressedAt: string;
+    recordedAt: string;
     expiresAt: string | null;
     status: LedgerStatus;
     error?: string;
@@ -66,14 +66,14 @@ export function isNamedSet(entry: LedgerEntry): boolean {
 }
 
 /**
- * Pruning keeps the newest unnamed pressings, and keeps every named set.
+ * Pruning keeps the newest unnamed tapes, and keeps every named set.
  * Naming a set is the act of saying "keep this", so history rolling over must
  * never quietly discard one.
  */
 export function pruneEntries(entries: LedgerEntry[], max = LEDGER_MAX_ENTRIES): LedgerEntry[] {
     const byNewest = entries
         .slice()
-        .sort((a, b) => new Date(b.pressedAt).getTime() - new Date(a.pressedAt).getTime());
+        .sort((a, b) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime());
     const kept: LedgerEntry[] = [];
     let unnamed = 0;
     for (const entry of byNewest) {
@@ -132,7 +132,7 @@ export function ledgerEntryFromJob(job: AudioJobRecord): LedgerEntry {
     const requested = rows.map(trackRow);
     const skipped = rows.filter((track) => track.stage === "skipped").map(trackRow);
     const skippedIds = new Set(skipped.map((track) => track.itemId));
-    const pressed = requested.filter((track) => !skippedIds.has(track.itemId));
+    const recorded = requested.filter((track) => !skippedIds.has(track.itemId));
     const kind =
         rows.length === 1 && describeBakeKey(fade.bakeKey).kind === "album"
             ? "track"
@@ -143,12 +143,12 @@ export function ledgerEntryFromJob(job: AudioJobRecord): LedgerEntry {
         kind,
         label: entryLabel(kind, requested),
         requested,
-        pressed,
+        recorded,
         skipped,
         visualize: visual.visualize,
         crossfadeMs: fade.crossfadeMs,
         proxyId: job.result?.proxyId ?? null,
-        pressedAt: job.updatedAt || job.createdAt,
+        recordedAt: job.updatedAt || job.createdAt,
         expiresAt: job.result?.expiresAt ?? null,
         status: job.status === "failed" ? "failed" : "live",
         error: job.status === "failed" ? job.error : undefined,
@@ -176,7 +176,7 @@ export function withDerivedStatus(entries: LedgerEntry[], now: Date = new Date()
 export function recentEntries(entries: LedgerEntry[], limit = 20): LedgerEntry[] {
     return entries
         .slice()
-        .sort((a, b) => new Date(b.pressedAt).getTime() - new Date(a.pressedAt).getTime())
+        .sort((a, b) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime())
         .slice(0, Math.max(1, limit));
 }
 
@@ -209,7 +209,7 @@ export async function loadLedger(): Promise<void> {
     }
 }
 
-export async function recordPressing(job: AudioJobRecord): Promise<LedgerEntry> {
+export async function recordTape(job: AudioJobRecord): Promise<LedgerEntry> {
     const entry = ledgerEntryFromJob(job);
     entries.set(entry.id, entry);
     await persist().catch((err) => console.warn("Listen ledger write failed:", err));
@@ -226,7 +226,7 @@ export async function markRevoked(proxyId: string): Promise<void> {
     if (touched) await persist().catch((err) => console.warn("Listen ledger write failed:", err));
 }
 
-export function listPressings(
+export function listTapes(
     limit = 20,
     now: Date = new Date(),
     opts: { namedOnly?: boolean } = {},
@@ -236,7 +236,7 @@ export function listPressings(
 }
 
 /** Name a pressing, or clear the name to let it age out of history again. */
-export async function namePressing(id: string, name: unknown): Promise<LedgerEntry | null> {
+export async function nameTape(id: string, name: unknown): Promise<LedgerEntry | null> {
     const entry = entries.get(id);
     if (!entry) return null;
     entry.name = normalizeSetName(name);
@@ -245,7 +245,7 @@ export async function namePressing(id: string, name: unknown): Promise<LedgerEnt
 }
 
 /** The live pressing for a bake key, if the ledger knows one. */
-export function findPressingByKey(bakeKey: string, now: Date = new Date()): LedgerEntry | null {
+export function findTapeByKey(bakeKey: string, now: Date = new Date()): LedgerEntry | null {
     const matches = withDerivedStatus(
         recentEntries([...entries.values()], LEDGER_MAX_ENTRIES),
         now,

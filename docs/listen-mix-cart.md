@@ -38,19 +38,19 @@ own still, the same as radio mixes — a cart usually spans albums.
 |-------|------|
 | Album page | **Add to cart** per track, **Add album to mix cart** for the whole record |
 | Listen library page | Track search results with **Add to cart**, plus **Paste or import a tracklist** (written list or an `.m3u` drop) |
-| Summary bar (all Listen pages) | Track count, total runtime, **Review & press**. Holds no rows — editing happens in the editor |
-| Review & press | Cue sheet, cover contact sheet, reuse banner, reorder, **Press this tape** |
+| Summary bar (all Listen pages) | Track count, total runtime, **Review & record**. Holds no rows — editing happens in the editor |
+| Review & record | Cue sheet, cover contact sheet, reuse banner, reorder, **Record this tape** |
 
 ### Review as proof
 
-Pressing is slow and one-way, so the review screen is a proof to check rather than a
+Recording is slow and one-way, so the review screen is a proof to check rather than a
 warning to dismiss:
 
 - **Cue sheet** — each track with the offset it starts at (`0:00`, `3:42`, `7:42`) and, since
   the player has no seeking, the wall-clock end: *If you start now, it ends at 23:14*. A set
   with any unknown track length says the end time is a guess instead of inventing one.
 - **Contact sheet** — the exact stills, in order, as the room will see them.
-- **Already pressed** — `GET /listen/cart/reuse` runs before the press button, so an order
+- **Already recorded** — `GET /listen/cart/reuse` runs before the record button, so an order
   that already exists offers its live link instead of implying a fresh encode.
 - **Runtime ceiling** — one bake caps at `CART_MAX_RUNTIME_MS` (4 hours) as well as 100
   tracks, because ten long tracks outweigh a hundred short ones.
@@ -59,9 +59,9 @@ Reorder works three ways for three contexts: drag on desktop, tap-to-pick-up the
 tap-a-row-to-drop on touch, and move-to-top / move-to-end for long jumps. Every mutation is
 undoable once.
 
-### After the press
+### After recording
 
-- The silence skip is stated, not buried: *Pressed without "Interlude" — it was silence.*
+- The silence skip is stated, not buried: *Recorded without "Interlude" — it was silence.*
 - Expiry reads in clock terms: *Anyone with this link can play it until Tuesday 23:40.*
 - **Kill this link** revokes early via `POST /streams/:id/revoke`, deleting the capability and
   its file. That route sits outside `/v/*` deliberately — `/v/*` is Cloudflare Access bypass so
@@ -111,8 +111,8 @@ a cart actually contains before baking.
 
 ### `GET /listen/cart/reuse?ids=a,b,c`
 
-Has this exact order already been pressed under this render profile? Returns
-`{ reused: false }` or `{ reused: true, proxyId, pressedAt, expiresAt }`. Accepts the same
+Has this exact order already been recorded under this render profile? Returns
+`{ reused: false }` or `{ reused: true, proxyId, recordedAt, expiresAt }`. Accepts the same
 `visualize` and `crossfade` parameters as the bake, since those are part of a bake's identity.
 
 ### `POST /streams/:id/revoke`
@@ -154,15 +154,15 @@ user to save anything.
 
 **An entry records the manifest, not just the request.** A bake key names the order that was
 *asked for*; silent tracks are dropped during the encode, so an entry stores `requested`,
-`pressed`, and `skipped` separately. Without that split the history would lie about itself.
+`recorded`, and `skipped` separately. Without that split the history would lie about itself.
 
 **Entries outlive their capability.** When a link expires or is killed, the row stays and
 explains itself (`live` / `expired` / `revoked` / `failed`) instead of leaving a bare 404, and
-offers to press the same order again. Status is derived at read time from `expiresAt`, so a
+offers to record the same order again. Status is derived at read time from `expiresAt`, so a
 stored row never goes stale.
 
-The **Recent pressings** shelf on the Listen library page shows what a pressing was, how many
-tracks actually made it, when it was pressed, how much life the link has left, and whether it
+The **Recent tapes** shelf on the Listen library page shows what a tape was, how many
+tracks actually made it, when it was recorded, how much life the link has left, and whether it
 carried visuals or crossfades — with copy, kill, and *Edit this order* (which refills the cart,
 since the entry already holds the running order).
 
@@ -176,13 +176,13 @@ and the ledger only adds what it remembers on top.
 
 ### Named sets
 
-A name is what turns a pressing into a set you keep — "sleep", "afterparty", "last Friday".
+A name is what turns a tape into a set you keep — "sleep", "afterparty", "last Friday".
 Naming is a label on a ledger entry rather than a separate store, which has one consequence
 worth stating plainly: **a named set is never pruned**. History rolls over at
-`LEDGER_MAX_ENTRIES` unnamed pressings, and naming one exempts it, because naming is the act of
+`LEDGER_MAX_ENTRIES` unnamed tapes, and naming one exempts it, because naming is the act of
 saying "keep this". Clearing the name lets it age out again.
 
-Recalling a set presses the same running order through the ordinary bake path, so it mints the
+Recalling a set records the same running order through the ordinary bake path, so it mints the
 same kind of capability URL as any other mix — and an unchanged order hits the reuse fast path
 instead of re-encoding.
 
@@ -197,7 +197,7 @@ instead of re-encoding.
 |---------|------|
 | Bake key, id/query normalising, tracklist parsing + matching | `src/audio/listenCart.ts` |
 | Cue times, runtime totals, runtime cap | `src/audio/listenCue.ts` |
-| Bake history | `src/audio/listenLedger.ts`, `client/components/RecentPressingsShelf.tsx` |
+| Bake history | `src/audio/listenLedger.ts`, `client/components/RecentTapesShelf.tsx` |
 | Render profile in the bake key (one helper for bake + reuse) | `src/audio/bakeReuse.ts` (`composeBakeKey`) |
 | Tracklist → tracks against the library (search injected) | `src/audio/listenCartResolve.ts` |
 | Cart key → tracks at bake time | `src/audio/albumStream.ts` (`resolveBakeSource`) |
