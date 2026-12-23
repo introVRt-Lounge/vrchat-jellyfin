@@ -7,6 +7,7 @@ const {
     readGrid,
     readGrids,
     writeGrid,
+    hasGrid,
     sourceStamp,
     gridStoreStats,
     readPrewarmState,
@@ -62,7 +63,7 @@ describe("DJ grid store", () => {
         assert.equal(readGrid("track-1", "1200000000"), null, "a version bump invalidates");
         const stats = gridStoreStats();
         assert.equal(stats.stored, 1);
-        assert.equal(stats.currentVersion, 0);
+        assert.equal(stats.currentVersionCount, 0);
     });
 
     it("re-analysing a track replaces its grid rather than duplicating it", () => {
@@ -101,6 +102,51 @@ describe("DJ grid store", () => {
         assert.equal(sourceStamp({ runtimeTicks: 1200000000 }), "1200000000");
         assert.equal(sourceStamp({ runtimeTicks: null }), "0");
         assert.equal(sourceStamp({}), "0");
+    });
+
+    it("lines a mixed hit and miss set back up in the original order", () => {
+        // This is the invariant that matters most: a grid landing in the wrong
+        // slot silently gives a track someone else's beat times. Mirrors what
+        // albumStream does - store hits fill their slots, misses are collected
+        // by index, and the analyser's answers are written back by that index.
+        const kept = [
+            { itemId: "a", runtimeTicks: 100 },
+            { itemId: "b", runtimeTicks: 200 },
+            { itemId: "c", runtimeTicks: 300 },
+            { itemId: "d", runtimeTicks: 400 },
+        ];
+        writeGrid("b", "200", report({ key: "B stored" }));
+        writeGrid("d", "400", report({ key: "D stored" }));
+
+        const stored = readGrids(kept);
+        const pending = [];
+        const analysed = kept.map((track, slot) => {
+            const hit = stored.get(track.itemId);
+            if (hit) return hit;
+            pending.push(slot);
+            return null;
+        });
+        assert.deepEqual(pending, [0, 2], "only the misses are sent for analysis");
+
+        // The analyser returns one answer per input, in input order, and may
+        // return null for a track it could not read.
+        const fresh = [report({ key: "A fresh" }), null];
+        fresh.forEach((r, n) => {
+            analysed[pending[n]] = r;
+        });
+
+        assert.equal(analysed.length, kept.length);
+        assert.equal(analysed[0].key, "A fresh");
+        assert.equal(analysed[1].key, "B stored");
+        assert.equal(analysed[2], null, "an unreadable track stays null rather than shifting");
+        assert.equal(analysed[3].key, "D stored");
+    });
+
+    it("answers existence without parsing the grid back", () => {
+        writeGrid("track-1", "1200000000", report());
+        assert.equal(hasGrid("track-1", "1200000000"), true);
+        assert.equal(hasGrid("track-1", "9999"), false, "a changed runtime is not present");
+        assert.equal(hasGrid("nope", "1200000000"), false);
     });
 
     it("keeps pre-warm progress across a restart", () => {

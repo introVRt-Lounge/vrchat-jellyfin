@@ -103,6 +103,20 @@ export function sourceStamp(track: { runtimeTicks?: number | null }): string {
     return String(track.runtimeTicks ?? 0);
 }
 
+/**
+ * Whether a usable grid exists, without reading it back. A grid is ~24 KB of
+ * JSON, so a whole-library scan that only needs a yes or no must not parse it.
+ */
+export function hasGrid(itemId: string, stamp: string): boolean {
+    const row = openDjGridStore()
+        .prepare(
+            `SELECT 1 AS present FROM grids
+             WHERE itemId = ? AND sourceStamp = ? AND analyzerVersion = ?`,
+        )
+        .get(itemId, stamp, ANALYZER_VERSION);
+    return row != null;
+}
+
 /** A stored grid for this track, or null if absent, stale or from an older analyser. */
 export function readGrid(itemId: string, stamp: string): StoredGrid | null {
     const row = openDjGridStore()
@@ -231,10 +245,18 @@ export function writePrewarmState(
         .run(libraryId, next.status, next.done, next.total, next.failed, new Date().toISOString());
 }
 
-export function gridStoreStats(): { stored: number; currentVersion: number } {
+export function gridStoreStats(): {
+    stored: number;
+    currentVersionCount: number;
+    analyzerVersion: string;
+} {
     const all = openDjGridStore().prepare(`SELECT COUNT(*) AS n FROM grids`).get() as { n: number };
     const current = openDjGridStore()
         .prepare(`SELECT COUNT(*) AS n FROM grids WHERE analyzerVersion = ?`)
         .get(ANALYZER_VERSION) as { n: number };
-    return { stored: Number(all.n) || 0, currentVersion: Number(current.n) || 0 };
+    return {
+        stored: Number(all.n) || 0,
+        currentVersionCount: Number(current.n) || 0,
+        analyzerVersion: ANALYZER_VERSION,
+    };
 }

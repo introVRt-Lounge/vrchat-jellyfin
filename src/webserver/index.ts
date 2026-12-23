@@ -64,6 +64,7 @@ import {
 } from "../audio/trackIndex";
 import {
     indexProgress,
+    rebuildTrackIndex,
     startTrackIndexRebuild,
     type LibraryTrackPager,
 } from "../audio/trackIndexBuild";
@@ -92,9 +93,6 @@ import { wantContinuousMix } from "../audio/djStructure";
 import { djAnalyzerConfigured } from "../audio/djAnalyze";
 import { gridStoreStats, readPrewarmState, writePrewarmState } from "../audio/djGridStore";
 import { prewarmLibraryGrids } from "../audio/djPrewarm";
-
-/** Libraries with a pre-warm in flight, mapped to the function that stops it. */
-const runningPrewarms = new Map<string, () => void>();
 import { wantKeepOrder } from "../audio/djSetOrder";
 import { existsSync } from "fs";
 import WatchTogetherManager from "../watchTogether/sessionManager";
@@ -415,6 +413,9 @@ app.get("/music/:libraryId/genres/:genre/mix", requireJellyfin, async (req, res)
     }
 });
 
+/** Libraries with a pre-warm in flight, mapped to the function that stops it. */
+const runningPrewarms = new Map<string, () => void>();
+
 /**
  * Analyse a whole library ahead of time so DJ bakes start rendering at once.
  * One pass per library at a time; asking again while one runs reports it
@@ -455,6 +456,13 @@ app.post("/music/:libraryId/dj-prewarm", requireJellyfin, async (req, res) => {
     // Answer immediately: a library takes hours, far past any proxy timeout.
     res.status(202).json({ libraryId, status: "running" });
     try {
+        // Refresh the index first. The pass stamps each grid with the runtime
+        // the index holds, while a bake looks grids up by the runtime Jellyfin
+        // reports; if those disagree the two keep re-analysing and overwriting
+        // each other's row, and the track is never actually cached.
+        await rebuildTrackIndex(libraryId, indexPager).catch((err) => {
+            console.warn(`Could not refresh the index before pre-warming ${libraryId}:`, err);
+        });
         const result = await prewarmLibraryGrids(libraryId, { limit, shouldStop: () => stop });
         console.log(
             `DJ pre-warm finished for ${libraryId}: ${result.analysed} analysed, ` +
@@ -462,7 +470,13 @@ app.post("/music/:libraryId/dj-prewarm", requireJellyfin, async (req, res) => {
         );
     } catch (err) {
         console.error(`DJ pre-warm failed for ${libraryId}:`, err);
-        writePrewarmState(libraryId, { status: "failed" });
+        try {
+            writePrewarmState(libraryId, { status: "failed" });
+        } catch (stateErr) {
+            // The response went out long ago, so an error here has nowhere to
+            // go but an unhandled rejection, which would end the process.
+            console.error(`Could not record the pre-warm failure:`, stateErr);
+        }
     } finally {
         runningPrewarms.delete(libraryId);
     }
