@@ -30,7 +30,7 @@ import {
 import { stripBeatmatchBakeKey } from "./beatmatch";
 import { stripContinuousBakeKey } from "./djStructure";
 import {
-    analyzeTrackDj,
+    analyzeTracksDj,
     djAnalyzerConfigured,
     TRANSITION_BEATS,
     type DjTrackReport,
@@ -312,23 +312,6 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
             trackPaths.push(dest);
             durationsMs.push(durationMs);
             const loudness = fade.crossfadeMs > 0 ? await probeTrackLoudness(dest) : null;
-            if (wantsAnalysis) {
-                await updateAudioJobProgress(
-                    job.jobId,
-                    {
-                        phase: "prepare",
-                        percent: preparePercent(i + 0.85, total),
-                        label: `Reading the beat grid of track ${i + 1} of ${total}`,
-                        current: i + 1,
-                        total,
-                    },
-                    trackRows(source.tracks, stages),
-                );
-                reports.push(await analyzeTrackDj(dest).catch((err) => {
-                    console.warn(`DJ analysis failed for track ${i + 1}:`, err);
-                    return null;
-                }));
-            }
             analysis.push({
                 durationMs,
                 headSilenceMs: Math.round(silence.headSilenceSec * 1000),
@@ -355,6 +338,31 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
         );
 
         const outputPath = path.join(bakeRoot, `${job.jobId}.mp4`);
+        if (wantsAnalysis && trackPaths.length) {
+            // One pass for the set, spread across the ring. Serially against a
+            // single host, a twenty track mix is about twenty minutes before
+            // the bake starts.
+            await updateAudioJobProgress(job.jobId, {
+                phase: "prepare",
+                percent: 48,
+                label: `Reading beat grids for ${trackPaths.length} tracks`,
+                current: 0,
+                total: trackPaths.length,
+            });
+            const analysed = await analyzeTracksDj(trackPaths, {
+                onDone: (done, count) => {
+                    void updateAudioJobProgress(job.jobId, {
+                        phase: "prepare",
+                        percent: 48 + Math.round((done / count) * 2),
+                        label: `Read ${done} of ${count} beat grids`,
+                        current: done,
+                        total: count,
+                    });
+                },
+            });
+            reports.splice(0, reports.length, ...analysed);
+        }
+
         // Arrange the running order before planning the joins: the analysis knows
         // which pairs mix, so a clashing selection gets rearranged rather than
         // played as handed and flagged afterwards.

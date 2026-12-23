@@ -1,0 +1,41 @@
+# DJ analyser service: beats, downbeats and key for Listen DJ joins (#201).
+#
+# Separate from the app image on purpose. madmom and librosa want scipy and
+# numba, and the app runs on node:alpine where musl means building scipy and
+# llvmlite from source. Debian has wheels for all of it.
+#
+# Build:  docker build -f Dockerfile.dj-analyze -t vrchat-jellyfin-dj-analyze .
+# Run:    docker run -p 8768:8768 -e DJ_ANALYZE_TOKEN=... vrchat-jellyfin-dj-analyze
+FROM python:3.11-slim-bookworm
+
+LABEL description="madmom + librosa beat, downbeat and key analysis for DJ joins"
+
+# Cython and a compiler are needed to build madmom; ffmpeg lets librosa read
+# whatever the bake sends. Build tools are dropped again in the same layer.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && apt-get install -y --no-install-recommends build-essential git \
+    && pip install --no-cache-dir Cython numpy \
+    # Released madmom (0.16.1) predates numpy 2; master builds against it.
+    && pip install --no-cache-dir --no-build-isolation \
+        "git+https://github.com/CPJKU/madmom.git@main" \
+    && pip install --no-cache-dir librosa soundfile \
+    && apt-get purge -y --auto-remove build-essential git \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY scripts/dj-analyze-server.py /app/dj-analyze-server.py
+
+# The RNN models ship inside madmom, so the first analysis does not download
+# anything; it is slow only because it is a neural net on a CPU.
+ENV DJ_ANALYZE_HOST=0.0.0.0 \
+    DJ_ANALYZE_PORT=8768 \
+    DJ_ANALYZE_CACHE=/cache
+
+VOLUME ["/cache"]
+EXPOSE 8768
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s \
+    CMD python3 -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8768/healthz', timeout=3).status == 200 else 1)"
+
+CMD ["python3", "/app/dj-analyze-server.py"]
