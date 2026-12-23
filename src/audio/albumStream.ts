@@ -29,6 +29,7 @@ import {
 } from "./crossfade";
 import { stripBeatmatchBakeKey } from "./beatmatch";
 import { stripContinuousBakeKey } from "./djStructure";
+import { readGrids, writeGrid, sourceStamp } from "./djGridStore";
 import {
     analyzeTracksDj,
     djAnalyzerConfigured,
@@ -349,17 +350,55 @@ export async function runAlbumBakeJob(job: AudioJobRecord): Promise<AudioJobResu
                 current: 0,
                 total: trackPaths.length,
             });
-            const analysed = await analyzeTracksDj(trackPaths, {
-                onDone: (done, count) => {
-                    void updateAudioJobProgress(job.jobId, {
-                        phase: "prepare",
-                        percent: 48 + Math.round((done / count) * 2),
-                        label: `Read ${done} of ${count} beat grids`,
-                        current: done,
-                        total: count,
-                    });
-                },
+            // Grids already in the store cost nothing. A pre-warmed library
+            // therefore starts rendering immediately, and only new tracks pay
+            // the ~9 s per minute of audio that analysis costs.
+            const keptTracks = keptSourceIndexes.map((index) => source.tracks[index]);
+            const stored = readGrids(keptTracks);
+            const pending: number[] = [];
+            const analysed: Array<DjTrackReport | null> = keptTracks.map((track, slot) => {
+                const hit = stored.get(track.itemId);
+                if (hit) return hit;
+                pending.push(slot);
+                return null;
             });
+            if (stored.size) {
+                console.log(
+                    `DJ grids: ${stored.size} of ${keptTracks.length} already analysed; ${pending.length} to go`,
+                );
+            }
+            if (pending.length) {
+                const fresh = await analyzeTracksDj(
+                    pending.map((slot) => trackPaths[slot]),
+                    {
+                        onDone: (done, count) => {
+                            void updateAudioJobProgress(job.jobId, {
+                                phase: "prepare",
+                                percent: 48 + Math.round((done / count) * 2),
+                                label: `Read ${done} of ${count} beat grids`,
+                                current: done,
+                                total: count,
+                            });
+                        },
+                    },
+                );
+                fresh.forEach((report, n) => {
+                    const slot = pending[n];
+                    analysed[slot] = report;
+                    if (report) {
+                        const track = keptTracks[slot];
+                        try {
+                            writeGrid(track.itemId, sourceStamp(track), report);
+                        } catch (err) {
+                            // A store write must never cost us a finished analysis.
+                            console.warn(
+                                `Could not store the beat grid for ${track.itemId}:`,
+                                err instanceof Error ? err.message : err,
+                            );
+                        }
+                    }
+                });
+            }
             reports.splice(0, reports.length, ...analysed);
         }
 

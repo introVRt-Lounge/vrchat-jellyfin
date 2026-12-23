@@ -90,6 +90,11 @@ import {
 import { wantBeatmatch, withBeatmatchBakeKey } from "../audio/beatmatch";
 import { wantContinuousMix } from "../audio/djStructure";
 import { djAnalyzerConfigured } from "../audio/djAnalyze";
+import { gridStoreStats, readPrewarmState, writePrewarmState } from "../audio/djGridStore";
+import { prewarmLibraryGrids } from "../audio/djPrewarm";
+
+/** Libraries with a pre-warm in flight, mapped to the function that stops it. */
+const runningPrewarms = new Map<string, () => void>();
 import { wantKeepOrder } from "../audio/djSetOrder";
 import { existsSync } from "fs";
 import WatchTogetherManager from "../watchTogether/sessionManager";
@@ -408,6 +413,69 @@ app.get("/music/:libraryId/genres/:genre/mix", requireJellyfin, async (req, res)
         if (status === 500) logJellyfinError("Error building genre listen mix:", error);
         res.status(status).json({ error: message });
     }
+});
+
+/**
+ * Analyse a whole library ahead of time so DJ bakes start rendering at once.
+ * One pass per library at a time; asking again while one runs reports it
+ * rather than starting a second.
+ */
+app.get("/music/:libraryId/dj-prewarm", requireJellyfin, (req, res) => {
+    const libraryId = req.params.libraryId;
+    const state = readPrewarmState(libraryId) || {
+        status: "idle",
+        done: 0,
+        total: 0,
+        failed: 0,
+        updatedAt: null,
+    };
+    res.json({
+        ...state,
+        libraryId,
+        running: runningPrewarms.has(libraryId),
+        ...gridStoreStats(),
+    });
+});
+
+app.post("/music/:libraryId/dj-prewarm", requireJellyfin, async (req, res) => {
+    const libraryId = req.params.libraryId;
+    if (!djAnalyzerConfigured()) {
+        res.status(503).json({ error: "DJ analyser is not configured" });
+        return;
+    }
+    if (runningPrewarms.has(libraryId)) {
+        res.status(409).json({ error: "A pre-warm is already running for this library", libraryId });
+        return;
+    }
+    const limit = Number(req.body?.limit) > 0 ? Number(req.body.limit) : undefined;
+    let stop = false;
+    runningPrewarms.set(libraryId, () => {
+        stop = true;
+    });
+    // Answer immediately: a library takes hours, far past any proxy timeout.
+    res.status(202).json({ libraryId, status: "running" });
+    try {
+        const result = await prewarmLibraryGrids(libraryId, { limit, shouldStop: () => stop });
+        console.log(
+            `DJ pre-warm finished for ${libraryId}: ${result.analysed} analysed, ` +
+                `${result.alreadyStored} already stored, ${result.failed} failed`,
+        );
+    } catch (err) {
+        console.error(`DJ pre-warm failed for ${libraryId}:`, err);
+        writePrewarmState(libraryId, { status: "failed" });
+    } finally {
+        runningPrewarms.delete(libraryId);
+    }
+});
+
+app.delete("/music/:libraryId/dj-prewarm", requireJellyfin, (req, res) => {
+    const stopper = runningPrewarms.get(req.params.libraryId);
+    if (!stopper) {
+        res.status(404).json({ error: "No pre-warm is running for this library" });
+        return;
+    }
+    stopper();
+    res.json({ libraryId: req.params.libraryId, status: "stopping" });
 });
 
 app.post("/music/:libraryId/genres/:genre/mix", requireJellyfin, async (req, res) => {

@@ -213,7 +213,39 @@ DJ_ANALYZE_TOKEN=... python3 scripts/dj-analyze-server.py
 It binds 8768 by default, deliberately clear of the lumibake visual baker on
 8766 so one host can carry both.
 
-It caches by content hash, which is what makes a 20-track set viable: the first
+## Analyse the library once
+
+Analysis is the slow half of a bake. Two hours of audio is the best part of
+twenty minutes before anything renders, and the analyser's own cache cannot
+help: it is keyed on the normalised WAV bytes, so a bake has to download,
+decode and normalise a track before it can find out the answer already exists.
+
+So grids are kept in a SQLite store next to the other Listen state, keyed by
+Jellyfin item id. A bake looks there first and only analyses what is missing.
+Pre-warm a whole library and bakes start rendering immediately:
+
+```bash
+curl -X POST http://localhost:4000/music/<libraryId>/dj-prewarm   # starts, returns 202
+curl http://localhost:4000/music/<libraryId>/dj-prewarm           # progress
+curl -X DELETE http://localhost:4000/music/<libraryId>/dj-prewarm # stop
+```
+
+It spreads across the analyser ring exactly as a bake does, and it is resumable
+by construction rather than by bookkeeping: each finished track is written to
+the store, and the next pass only looks at what the store does not have.
+Interrupting it costs at most the track in flight.
+
+Staleness is checked against the track's runtime, because that is the only
+identity Jellyfin gives us without fetching the file - and a lookup that costs
+a download would defeat the point. Replacing a file with one of a different
+length re-analyses it; replacing it with one of identical length does not.
+Bump `ANALYZER_VERSION` in `src/audio/djGridStore.ts` to discard every grid.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DJ_GRID_STORE_PATH` | `dj-grids.db` beside `PROXY_STORE_PATH` | Where grids are kept |
+
+The analyser also caches by content hash, which is what makes a 20-track set viable: the first
 analysis of a track costs about a minute, every later one is instant. Without an
 analyser configured the bake routes answer 503 for `beatmatch` and `continuous`,
 the way they already do for the visual baker.
