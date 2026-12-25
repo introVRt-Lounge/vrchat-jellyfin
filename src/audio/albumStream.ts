@@ -46,6 +46,7 @@ import {
 import { fitBeatGrid } from "./djAnalyze";
 import {
   setAudioJobTracks,
+  setAudioJobWarning,
   updateAudioJobProgress,
   type AudioJobRecord,
   type AudioJobResult,
@@ -665,21 +666,43 @@ export async function runAlbumBakeJob(
         current: kept.length,
         total: source.tracks.length,
       });
-      await bakeVisualMp4({
-        audioPath: joinedWav,
-        playlistPath,
-        outputPath,
-      });
-      const proxy = ProxyManager.createProxy(
-        job.albumId,
-        { bakedFilePath: outputPath },
-        job.ttlMs,
-      );
-      return {
-        proxyId: proxy.id,
-        filePath: outputPath,
-        expiresAt: proxy.expiresAt(ProxyManager.PROXY_TIMEOUT).toISOString(),
-      };
+      let painted = true;
+      try {
+        await bakeVisualMp4({
+          audioPath: joinedWav,
+          playlistPath,
+          outputPath,
+        });
+      } catch (err) {
+        // The visual bakers run on separate GPU hosts that are not always
+        // awake. By this point the audio is mixed and a long render is
+        // sitting right there, so throwing it away because the decoration
+        // failed is the wrong trade. Fall through to the cover-art render
+        // and say plainly what was dropped.
+        painted = false;
+        // A half-written MP4 must not be what the next render appends to.
+        await unlink(outputPath).catch(() => undefined);
+        const detail = err instanceof Error ? err.message : String(err);
+        console.warn(
+          `Visuals skipped for job=${job.jobId}; baking cover art instead: ${detail}`,
+        );
+        await setAudioJobWarning(
+          job.jobId,
+          `Visuals were skipped - no visual baker answered. The mix is complete with cover art instead. (${detail})`,
+        );
+      }
+      if (painted) {
+        const proxy = ProxyManager.createProxy(
+          job.albumId,
+          { bakedFilePath: outputPath },
+          job.ttlMs,
+        );
+        return {
+          proxyId: proxy.id,
+          filePath: outputPath,
+          expiresAt: proxy.expiresAt(ProxyManager.PROXY_TIMEOUT).toISOString(),
+        };
+      }
     }
     if (plan && mixedAudioPath) {
       await bakeStillsOverAudioMp4({

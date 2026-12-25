@@ -6,8 +6,12 @@
  */
 
 import { spawn } from "child_process";
-import { readFile, writeFile } from "fs/promises";
+import { createReadStream, createWriteStream } from "fs";
+import { readFile, stat, writeFile } from "fs/promises";
 import path from "path";
+import { pipeline } from "stream/promises";
+import FormData from "form-data";
+import nodeFetch from "node-fetch";
 import { buildConcatList, ffmpegBinary } from "./albumBake";
 
 const VISUAL_SUFFIX = ":viz2";
@@ -170,11 +174,34 @@ async function bakeVisualMp4Remote(opts: {
 }): Promise<void> {
     const base = opts.base;
     const token = (process.env.LUMIBAKE_BAKE_TOKEN || "").trim();
-    const audio = await readFile(opts.audioPath);
     const playlist = await readFile(opts.playlistPath);
+
+    // node-fetch, not the global fetch, and form-data, not the global FormData.
+    //
+    // The baker holds the connection open for the whole render and sends no
+    // header until the MP4 is ready - about nine minutes for an hour-long
+    // album. The global fetch is undici, whose headersTimeout is 300 s, so
+    // every full-length visual bake was aborted at five minutes and surfaced
+    // as a bare "fetch failed" from a baker that was working perfectly. undici
+    // is internal to Node and cannot be handed a different dispatcher from
+    // here, so this uses node-fetch v2, which defaults to no timeout at all.
+    //
+    // form-data also streams from disk, so the WAV is no longer read whole
+    // into memory first: an hour of 44.1 kHz stereo is about 600 MB.
+    // Every streamed part needs knownLength. Without it form-data cannot total
+    // the body, node-fetch falls back to chunked encoding, and the baker -
+    // BaseHTTPRequestHandler, which reads Content-Length and nothing else -
+    // sees a zero-length body, answers 400 and closes the socket mid-upload.
     const form = new FormData();
-    form.append("audio", new Blob([audio]), "mix.wav");
-    form.append("playlist", new Blob([playlist]), "playlist.txt");
+    form.append("audio", createReadStream(opts.audioPath), {
+        filename: "mix.wav",
+        contentType: "audio/wav",
+        knownLength: (await stat(opts.audioPath)).size,
+    });
+    form.append("playlist", playlist, {
+        filename: "playlist.txt",
+        contentType: "text/plain",
+    });
     const playlistDir = path.dirname(opts.playlistPath);
     const seen = new Set<string>();
     for (const line of playlist.toString("utf8").split(/\r?\n/)) {
@@ -183,19 +210,33 @@ async function bakeVisualMp4Remote(opts: {
         const artName = path.basename(art);
         if (!artName || artName === "." || artName === ".." || seen.has(artName)) continue;
         seen.add(artName);
+        const artPath = path.join(playlistDir, artName);
+        let artSize: number;
         try {
-            const bytes = await readFile(path.join(playlistDir, artName));
-            form.append("art", new Blob([bytes]), artName);
+            artSize = (await stat(artPath)).size;
         } catch {
             // Missing art leaves the baker on titles alone.
+            continue;
         }
+        form.append("art", createReadStream(artPath), {
+            filename: artName,
+            knownLength: artSize,
+        });
     }
-    const headers: Record<string, string> = {};
+
+    const headers: Record<string, string> = { ...form.getHeaders() };
+    // Belt and braces: assert the length really is computable, so a future
+    // part added without knownLength fails loudly here rather than as a
+    // confusing EPIPE halfway through a multi-hundred-megabyte upload.
+    headers["Content-Length"] = String(form.getLengthSync());
     if (token) headers.Authorization = `Bearer ${token}`;
-    const response = await fetch(`${base}/bake`, {
+    const response = await nodeFetch(`${base}/bake`, {
         method: "POST",
         headers,
         body: form,
+        // Explicit, so nobody reintroduces a cap by accident. A render has no
+        // meaningful upper bound; a dead peer is caught by the TCP layer.
+        timeout: 0,
     });
     if (!response.ok) {
         const detail = await response.text().catch(() => "");
@@ -203,9 +244,10 @@ async function bakeVisualMp4Remote(opts: {
             `Visualization baker failed (${response.status})${detail ? `: ${detail.slice(0, 300)}` : ""}`,
         );
     }
-    const buf = Buffer.from(await response.arrayBuffer());
-    if (buf.length < 32) throw new Error("Visualization baker returned an empty MP4");
-    await writeFile(opts.outputPath, buf);
+    // Stream to disk rather than buffering a whole MP4 in memory.
+    await pipeline(response.body, createWriteStream(opts.outputPath));
+    const written = await stat(opts.outputPath);
+    if (written.size < 32) throw new Error("Visualization baker returned an empty MP4");
 }
 
 export async function bakeVisualMp4(opts: {

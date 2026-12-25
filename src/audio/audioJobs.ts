@@ -49,6 +49,13 @@ export interface AudioJobRecord {
     result?: AudioJobResult;
     tracks?: AudioJobTrack[];
     progress?: AudioJobProgress;
+    /**
+     * Set when the bake finished but something it was asked for could not be
+     * done - visuals being the case that happens. The bake is still a success,
+     * so this is not `error`, but the operator asked for a thing they did not
+     * get and must be told which.
+     */
+    warning?: string;
 }
 
 type AudioRunner = (job: AudioJobRecord) => Promise<AudioJobResult>;
@@ -128,6 +135,11 @@ export function getAudioJob(jobId: string): AudioJobRecord | undefined {
 
 export async function setAudioJobTracks(jobId: string, tracks: AudioJobTrack[]): Promise<void> {
     await updateJob(jobId, { tracks });
+}
+
+/** Record that the bake succeeded without something the operator asked for. */
+export async function setAudioJobWarning(jobId: string, warning: string): Promise<void> {
+    await updateJob(jobId, { warning });
 }
 
 export function createAudioJob(opts: { albumId: string; ttlMs: number }): AudioJobRecord {
@@ -259,6 +271,7 @@ export function audioJobPublicView(job: AudioJobRecord) {
         createdAt: job.createdAt,
         updatedAt: job.updatedAt,
         error: job.error,
+        warning: job.warning,
         proxyId: job.result?.proxyId,
         expiresAt: job.result?.expiresAt,
         statusUrl: `/albums/jobs/${job.jobId}`,
