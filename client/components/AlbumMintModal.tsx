@@ -91,6 +91,9 @@ function AlbumMintModal({
   // The track list failing to load is not the bake failing. They shared one
   // slot, so a dead preview read as a dead bake while the bake ran on fine.
   const [previewError, setPreviewError] = useState<string | null>(null);
+  // A bake that finished without something you asked for is not an error, but
+  // you still have to be told which thing you did not get.
+  const [warning, setWarning] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [progress, setProgress] = useState<BakeProgress | null>(null);
   const [durations, setDurations] = useState<StreamDurationOption[]>([
@@ -219,6 +222,7 @@ function AlbumMintModal({
   };
 
   const handleBake = async () => {
+    setWarning(null);
     setLoading(true);
     setError(null);
     setProgress({ phase: 'queued', percent: 0, label: 'Starting album bake…' });
@@ -288,6 +292,7 @@ function AlbumMintModal({
       if (data.status !== 'ready' || typeof data.proxyId !== 'string') {
         throw new Error('Album bake timed out');
       }
+      setWarning(typeof data.warning === 'string' && data.warning ? data.warning : null);
       const url = `${window.location.origin}/v/${data.proxyId}`;
       setGeneratedUrl(url);
       setProxyId(data.proxyId);
@@ -439,6 +444,12 @@ function AlbumMintModal({
           {error && (
             <p className="text-sm text-red-400" role="alert">
               {error}
+            </p>
+          )}
+          {/* The bake succeeded; it just could not do everything asked of it. */}
+          {warning && (
+            <p className="text-sm text-amber-400" role="status">
+              {warning}
             </p>
           )}
           {/* A dropped track used to be a per-track stage that scrolled past. State the delta. */}

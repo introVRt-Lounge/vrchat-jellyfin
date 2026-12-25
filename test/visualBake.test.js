@@ -233,6 +233,69 @@ printf 'remote-mp4-payload-xxxxxxxx-yyyyyyyy' > "$2"
         }
     });
 
+    it("sends a measured body, never chunked, so the baker can read it", async () => {
+        // form-data cannot total a raw stream, and without a total node-fetch
+        // falls back to chunked encoding. The baker is a BaseHTTPRequestHandler
+        // that reads Content-Length and nothing else, so a chunked upload
+        // looks like an empty body: it answers 400 and closes the socket
+        // mid-send, which surfaces as a bare EPIPE partway through hundreds
+        // of megabytes. Pin the headers rather than rediscover that.
+        const wav = path.join(dir, "measured.wav");
+        const playlist = path.join(dir, "measured.txt");
+        const output = path.join(dir, "measured.mp4");
+        await execFileAsync(ffmpegBinary(), [
+            "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=0.3",
+            "-ac", "2", "-ar", "44100", wav,
+        ]);
+        await writeFile(playlist, "A|One||0.3|art-000.jpg\n", "utf8");
+        await writeFile(path.join(dir, "art-000.jpg"), "cover-bytes", "utf8");
+
+        const http = require("node:http");
+        let seen = null;
+        let bodyBytes = 0;
+        const server = http.createServer((req, res) => {
+            if (req.url.replace(/\/$/, "") === "/healthz") {
+                res.writeHead(200);
+                res.end("ok");
+                return;
+            }
+            seen = { ...req.headers };
+            req.on("data", (c) => (bodyBytes += c.length));
+            req.on("end", () => {
+                res.writeHead(200, { "Content-Type": "video/mp4" });
+                res.end("remote-mp4-payload-xxxxxxxx-yyyyyyyy");
+            });
+        });
+        await new Promise((r) => server.listen(0, "127.0.0.1", r));
+        const port = server.address().port;
+        const prev = process.env.LUMIBAKE_BAKE_URLS;
+        const prevBin = process.env.LUMIBAKE_BIN;
+        delete process.env.LUMIBAKE_BIN;
+        process.env.LUMIBAKE_BAKE_URLS = `http://127.0.0.1:${port}`;
+        try {
+            await bakeVisualMp4({ audioPath: wav, playlistPath: playlist, outputPath: output });
+            assert.ok(seen, "the baker was called");
+            assert.ok(seen["content-length"], "a Content-Length is sent");
+            assert.equal(
+                seen["transfer-encoding"],
+                undefined,
+                "the body must not be chunked - the baker cannot read that",
+            );
+            assert.equal(
+                Number(seen["content-length"]),
+                bodyBytes,
+                "the declared length matches what actually arrived",
+            );
+            const written = await readFile(output, "utf8");
+            assert.match(written, /remote-mp4-payload/, "the returned MP4 is streamed to disk");
+        } finally {
+            if (prev === undefined) delete process.env.LUMIBAKE_BAKE_URLS;
+            else process.env.LUMIBAKE_BAKE_URLS = prev;
+            if (prevBin !== undefined) process.env.LUMIBAKE_BIN = prevBin;
+            server.close();
+        }
+    });
+
     it("rings down to the next healthy baker URL", async () => {
         const wav = path.join(dir, "ring.wav");
         const playlist = path.join(dir, "ring.txt");
