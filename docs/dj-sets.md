@@ -202,7 +202,32 @@ that order and the bake job unwraps it in reverse.
 | `DJ_ANALYZE_TOKEN` | - | Bearer token shared with the analyser |
 | `DJ_ANALYZE_CONCURRENCY` | 2 per healthy host | Tracks analysed at once, capped at 12 |
 
-Run the analyser on a host that can carry madmom:
+The analyser ships as its own image, published alongside the app image on
+every push to master. Running one takes no Python setup at all:
+
+```bash
+docker run -d --name dj-analyze --restart unless-stopped \
+  -p 8768:8768 -e DJ_ANALYZE_TOKEN=... -v dj-analyze-cache:/cache \
+  ghcr.io/introvrt-lounge/vrchat-jellyfin-dj-analyze:master
+```
+
+`docker-compose.yml` and `docker-compose.prod.yml` define that service, so
+those deployments get one without doing anything. `docker-compose.local.yml`
+does not: it runs with `network_mode: host`, where `dj-analyze` would not
+resolve, so point `DJ_ANALYZE_URL` at a real address there. The image is
+built for amd64 only - on arm64, use the from-source path below.
+
+Set `DJ_ANALYZE_TOKEN`. With it empty the analyser serves anyone who can reach
+it, and one request costs about 90 seconds of CPU.
+
+To add a second host, run the command above on it and list both in
+`DJ_ANALYZE_URLS`:
+
+```
+DJ_ANALYZE_URLS=http://dj-analyze:8768,http://192.168.86.79:8768
+```
+
+Building madmom from source still works if you would rather not use Docker:
 
 ```bash
 pip install --no-build-isolation git+https://github.com/CPJKU/madmom.git

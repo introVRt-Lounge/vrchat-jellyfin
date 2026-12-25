@@ -16,9 +16,12 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg \
     && apt-get install -y --no-install-recommends build-essential git \
     && pip install --no-cache-dir Cython numpy \
-    # Released madmom (0.16.1) predates numpy 2; master builds against it.
+    # Released madmom (0.16.1) predates numpy 2; main builds against it.
+    # Pinned to a commit, not a branch: the build cache keys on this line, so
+    # an unpinned @main would quietly change beat grids whenever the layer
+    # cache evicts - and the grid is the whole output.
     && pip install --no-cache-dir --no-build-isolation \
-        "git+https://github.com/CPJKU/madmom.git@main" \
+        "git+https://github.com/CPJKU/madmom.git@27f032e8947204902c675e5e341a3faf5dc86dae" \
     && pip install --no-cache-dir librosa soundfile \
     && apt-get purge -y --auto-remove build-essential git \
     && rm -rf /var/lib/apt/lists/*
