@@ -2,7 +2,7 @@
 
 Public `/v/:id` links are **capability URLs** (W3C TAG finding): possession of the URL is authorization to stream that item until expiry. They compensate for Cloudflare Access Bypass+Everyone on `/v/*` (required for VRChat bare HTTPS GET).
 
-Album Listen mints use the same `/v/:id` path. Those records point at a baked still-art MP4 on the data volume (`audio-bakes/`). After the URL TTL the file is deleted with the capability. Remint from the album page.
+Album Listen mints use the same `/v/:id` path. Those records point at a baked MP4 under `AUDIO_BAKE_DIR` (see [Bake storage](#bake-storage)). After the URL TTL the file is deleted with the capability. Remint from the album page.
 
 Hand-picked sets mint the same way: the **mix cart** carries its running order in the bake key and posts it to `POST /listen/cart/stream`. Spec: [docs/listen-mix-cart.md](listen-mix-cart.md).
 
@@ -44,10 +44,30 @@ The subtitle / mint modal offers a **URL lifetime** select (24h, 3d, 7d, 14d, 30
 - Survives container restart within that URL's TTL
 - Mount a volume in compose so Watchtower recreates do not drop active links
 
+## Bake storage
+
+An hour of visualised mix is about 1.7 GB, so bakes do not belong on the
+system disk. `AUDIO_BAKE_DIR` says where they go; unset, they land in
+`audio-bakes/` beside `PROXY_STORE_PATH`, which is where they used to pile up
+inside the `/data` volume. Compose binds the host side through
+`AUDIO_BAKE_HOST_DIR`, and each stack needs its own directory.
+
+The app owns that directory. A bake is deleted when its capability is revoked,
+when the hourly cleaner finds it expired, and now when it is loaded from the
+store already expired - that last case is the one that leaked, because a
+capability that lapsed while the container was down was dropped from the store
+with the MP4 left behind. On startup, once the store is loaded and nothing can
+be rendering, anything left in the bake directory that no live capability
+points at is deleted too, which collects files whose record was lost
+altogether. Only `.mp4` files and job work directories are touched, so a
+mistyped `AUDIO_BAKE_DIR` cannot eat a media folder.
+
 ## Operator env
 
 ```
 PROXY_STORE_PATH=/data/proxies.json
+AUDIO_BAKE_DIR=/bakes
+AUDIO_BAKE_HOST_DIR=/mnt/drives/backup2_1tb/vrchat-jellyfin-bakes
 PROXY_TTL_MS=86400000
 PROXY_TTL_MAX_MS=2592000000
 # Optional: restrict extended durations to these Discord role IDs

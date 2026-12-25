@@ -9,6 +9,7 @@ import path from "path";
 import { pipeline } from "stream/promises";
 import fetch from "node-fetch";
 import { client } from "../jellyfin";
+import { audioBakeDir } from "./bakeDir";
 import { withJellyfinAuthRetry } from "../jellyfin/authRetry";
 import ProxyManager from "../jellyfin/proxy/proxyManager";
 import {
@@ -77,10 +78,7 @@ import {
 } from "./visualBake";
 import type { AlbumTrack } from "../jellyfin/albumCatalog";
 
-export function audioBakeDir(): string {
-  const store = process.env.PROXY_STORE_PATH || "./data/proxies.json";
-  return path.join(path.dirname(store), "audio-bakes");
-}
+export { audioBakeDir };
 
 /** The join phase owns 50-99 of the job bar; the crossfade render takes the first slice. */
 const CROSSFADE_PERCENT_FLOOR = 50;

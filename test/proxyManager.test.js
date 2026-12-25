@@ -78,6 +78,35 @@ describe("ProxyManager capability URLs", () => {
         assert.equal(disk.length, 0);
     });
 
+    it("deletes the bake of a capability that expired while we were down", () => {
+        // The hourly cleaner only sees expiries that happen with the process
+        // running. Everything that lapsed during a restart was dropped from
+        // the store with its MP4 left on disk, which is how 9.4 GB of dead
+        // bakes accumulated (#217). Startup has to collect them.
+        const expiredFile = path.join(tmpRoot, "expired-bake.mp4");
+        const liveFile = path.join(tmpRoot, "live-bake.mp4");
+        fs.writeFileSync(expiredFile, "expired bake");
+        fs.writeFileSync(liveFile, "live bake");
+
+        const expired = ProxyManager.createProxy("album-expired", { bakedFilePath: expiredFile });
+        const live = ProxyManager.createProxy("album-live", { bakedFilePath: liveFile }, 60_000);
+        const rows = JSON.parse(fs.readFileSync(storePath, "utf8"));
+        for (const row of rows) {
+            if (row.id === expired.id) {
+                row.createdAt = new Date(Date.now() - ProxyManager.PROXY_TIMEOUT - 50).toISOString();
+            }
+        }
+        fs.writeFileSync(storePath, JSON.stringify(rows));
+
+        ProxyManager.proxies.clear();
+        ProxyManager.init(new ProxyStore(storePath));
+
+        assert.equal(fs.existsSync(expiredFile), false, "expired bake should be deleted on load");
+        assert.equal(fs.existsSync(liveFile), true, "live bake must survive a restart");
+        assert.equal(ProxyManager.getProxy(expired.id), undefined);
+        assert.ok(ProxyManager.getProxy(live.id), "live capability must survive a restart");
+    });
+
     it("honours per-proxy ttlMs longer than global default", () => {
         const longTtl = 60_000;
         const proxy = ProxyManager.createProxy("item-long", undefined, longTtl);

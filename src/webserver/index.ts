@@ -57,6 +57,7 @@ import {
 } from "../audio/listenCartResolve";
 import { buildAlbumListenMix, buildGenreListenMix } from "../audio/listenMixBuild";
 import { bakedAudioFilePath, isBakedAudioProxy, isSafeBakedPath } from "../audio/bakedStream";
+import { sweepBakeDir } from "../audio/bakeSweep";
 import {
     indexState,
     indexedGenres,
@@ -1132,6 +1133,18 @@ registerWatchTogetherRoutes(app, {
 });
 
 ProxyManager.init();
+// Nothing can be rendering this early, so any bake no live capability points
+// at is dead weight - including files whose capability record was lost (#217).
+void sweepBakeDir(
+    audioBakeDir(),
+    ProxyManager.getProxies()
+        .map((proxy) => bakedAudioFilePath(proxy))
+        .filter((filePath): filePath is string => filePath != null),
+).then((removed) => {
+    if (removed.length) {
+        console.log(`Swept ${removed.length} stale bake artefact(s) from ${audioBakeDir()}`);
+    }
+});
 WatchTogetherManager.init(WatchTogetherStore.fromEnv());
 WatchTogetherManager.setPrepareLookup((fanoutJobId) => {
     if (!fanoutJobId) return null;

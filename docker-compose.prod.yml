@@ -9,6 +9,12 @@ services:
       - traefik_net
     volumes:
       - vrchat-jellyfin-data:/data
+      # Bakes are the only large artefact this app writes - about 1.7 GB per
+      # hour of visualised mix - so they get a disk with room instead of the
+      # /data volume on the system NVMe (#217). Not the same directory as the
+      # dev stack: the startup sweep deletes bakes its own proxy store does
+      # not know about, and the two stacks keep separate stores.
+      - ${AUDIO_BAKE_HOST_DIR:-/mnt/drives/backup2_1tb/vrchat-jellyfin-bakes}:/bakes
     environment:
       # Required Jellyfin connection settings
       - JELLYFIN_HOST=${JELLYFIN_HOST:?}
@@ -23,6 +29,7 @@ services:
       - MAX_HEIGHT=${MAX_HEIGHT:-1080}
       - MAX_WIDTH=${MAX_WIDTH:-1920}
       - PROXY_STORE_PATH=/data/proxies.json
+      - AUDIO_BAKE_DIR=/bakes
       - UI_THEME=${UI_THEME:-lounge}
       - DISCORD_GUILD_ID=${DISCORD_GUILD_ID:-1103814778616557638}
       - DISCORD_CHANNEL_ID=${DISCORD_CHANNEL_ID:-1523973372285816943}
