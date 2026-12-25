@@ -153,7 +153,7 @@ describe("review as proof", () => {
         assert.match(server, /app\.post\("\/streams\/:id\/revoke"/);
         assert.doesNotMatch(server, /app\.(delete|post)\("\/v\/:id/);
         assert.match(server, /Cloudflare Access bypass so VRChat can fetch it/);
-        assert.match(server, /isSafeBakedPath\(filePath, audioBakeDir\(\)\)/);
+        assert.match(server, /isSafeBakedPath\(filePath, allowedBakeRoots\(\)\)/);
         assert.match(modal, /\/streams\/\$\{proxyId\}\/revoke/);
         assert.match(modal, /Kill this link/);
     });

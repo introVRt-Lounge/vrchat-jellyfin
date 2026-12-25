@@ -16,6 +16,7 @@
 
 import { readdir, rm } from "fs/promises";
 import path from "path";
+import { isSafeBakedPath } from "./bakedStream";
 
 /** `20261214T160000Z-9f3a1b2c`, as minted by audioJobs.newJobId(). */
 const JOB_ID = /^\d{8}T\d{6}Z-[0-9a-f]{8}$/;
@@ -31,6 +32,11 @@ export type BakeDirEntry = {
  *
  * Only `.mp4` output and job work directories are candidates, so pointing
  * AUDIO_BAKE_DIR at a directory holding anything else cannot destroy it.
+ *
+ * Reading a bake is allowed from the legacy directory too (#221); deleting is
+ * not. Every candidate is re-checked for containment in `bakeDir` after it is
+ * resolved, so no entry name can walk the sweep out of the configured
+ * directory.
  */
 export function unreferencedBakeEntries(
     entries: BakeDirEntry[],
@@ -48,6 +54,9 @@ export function unreferencedBakeEntries(
     for (const entry of entries) {
         if (!entry?.name) continue;
         const full = path.resolve(bakeDir, entry.name);
+        // The sweep deletes, so it stays inside the configured directory no
+        // matter what the entry name claims.
+        if (!isSafeBakedPath(full, bakeDir) || full === path.resolve(bakeDir)) continue;
         if (entry.isDirectory) {
             // Only a work directory abandoned by a killed render looks like
             // this; a finished bake always removes its own.
