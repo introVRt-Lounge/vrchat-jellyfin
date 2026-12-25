@@ -163,7 +163,7 @@ describe("ListenBrainz mix", () => {
         try {
             const rows = await fetchSimilarArtists("f1d1df24-91af-4d27-83a4-9b4ad29b37eb");
             assert.equal(calls, 3);
-            assert.equal(family, 4);
+            assert.strictEqual(family, 4);
             assert.equal(rows[0].name, "Enya");
         } finally {
             setSimilarArtistTransportForTests(null);
@@ -203,6 +203,8 @@ describe("ListenBrainz genre tag radio", () => {
         mixCoverCandidateIds,
         normalizeGenreName,
         MAX_RECORDINGS_PER_ARTIST,
+        fetchTagRecordings,
+        setTagRecordingTransportForTests,
     } = require("../dist/audio/listenMix");
 
     it("parses tag radio rows by popularity", () => {
@@ -263,5 +265,141 @@ describe("ListenBrainz genre tag radio", () => {
         ]);
         assert.deepEqual(mixCoverCandidateIds({ itemId: "track-1", albumId: "track-1" }), ["track-1"]);
         assert.deepEqual(mixCoverCandidateIds({ itemId: "track-1", albumId: null }), ["track-1"]);
+    });
+
+    it("does not re-attempt a dead tag radio on every call", async () => {
+        // Four attempts against a dead host cost 4 x 25 s of timeout in
+        // production, so a remembered failure has to short-circuit the next
+        // caller instead of paying for the same answer again.
+        let calls = 0;
+        setTagRecordingTransportForTests(async () => {
+            calls += 1;
+            const error = new Error("connect timed out");
+            error.code = "ETIMEDOUT";
+            throw error;
+        });
+        try {
+            await assert.rejects(() => fetchTagRecordings("House", 100), /connect timed out/);
+            const afterFirst = calls;
+            assert.ok(afterFirst > 1, "the first call still exhausts its retries");
+            await assert.rejects(() => fetchTagRecordings("House", 100), /connect timed out/);
+            assert.equal(calls, afterFirst, "the second call is served from the failure cache");
+        } finally {
+            setTagRecordingTransportForTests(null);
+        }
+    });
+});
+
+describe("genre mix survives a tag radio outage", () => {
+    // The Jellyfin client is built at import time and needs a host, so give it
+    // an unroutable one: every call it would make is stubbed below. Assigned
+    // unconditionally - an ambient JELLYFIN_HOST would aim the imported
+    // singleton at production, and the real device id fails its own safety
+    // check in a host process. node --test gives each file its own process, so
+    // this cannot reach another test file.
+    process.env.JELLYFIN_HOST = "http://127.0.0.1:1";
+    process.env.JELLYFIN_DEVICE_ID = "jellyfin-vrchat-test";
+    const { buildGenreListenMix } = require("../dist/audio/listenMixBuild");
+    const { setTagRecordingTransportForTests } = require("../dist/audio/listenMix");
+    const { client } = require("../dist/jellyfin");
+
+    it("builds from the local library when ListenBrainz cannot be reached", async () => {
+        // The real failure: DNS went IPv6-only, the pinned IPv4 agent landed on
+        // the wrong host, and every House bake died on a certificate mismatch
+        // while the preview still worked off a cached empty result.
+        setTagRecordingTransportForTests(async () => {
+            throw new Error("Hostname/IP does not match certificate's altnames");
+        });
+        const localTracks = Array.from({ length: 25 }, (_, i) => ({
+            itemId: `local-${i}`,
+            name: `Local ${i}`,
+            artist: `Artist ${i}`,
+            artistMbid: null,
+            albumId: `album-${i}`,
+            runtimeTicks: 2000000000,
+        }));
+        const originalByMbid = client.getTracksByRecordingMbids;
+        const originalLocal = client.getLocalGenreTracks;
+        client.getTracksByRecordingMbids = async () => {
+            throw new Error("must not be asked when the tag radio failed");
+        };
+        client.getLocalGenreTracks = async () => localTracks;
+        try {
+            const mix = await buildGenreListenMix("lib-1", "House", { seed: "seed-1", count: 20 });
+            assert.equal(mix.genre, "House");
+            assert.equal(mix.tracks.length, 20, "the local library alone can carry the mix");
+            assert.strictEqual(
+                mix.tagRadioUnavailable,
+                true,
+                "a degraded pool must be distinguishable from a full one",
+            );
+        } finally {
+            client.getTracksByRecordingMbids = originalByMbid;
+            client.getLocalGenreTracks = originalLocal;
+            setTagRecordingTransportForTests(null);
+        }
+    });
+
+    it("does not flag a mix built while the tag radio was up", async () => {
+        setTagRecordingTransportForTests(async () => ({
+            ok: true,
+            status: 200,
+            json: async () => ({
+                payload: { jspf: { playlist: { track: [] } } },
+            }),
+        }));
+        const originalLocal = client.getLocalGenreTracks;
+        client.getLocalGenreTracks = async () =>
+            Array.from({ length: 25 }, (_, i) => ({
+                itemId: `local-${i}`,
+                name: `Local ${i}`,
+                artist: `Artist ${i}`,
+                artistMbid: null,
+                albumId: `album-${i}`,
+                runtimeTicks: 2000000000,
+            }));
+        try {
+            const mix = await buildGenreListenMix("lib-1", "House", { seed: "seed-1", count: 20 });
+            assert.equal(mix.tracks.length, 20);
+            assert.strictEqual(mix.tagRadioUnavailable, undefined, "a reachable tag radio is not an outage");
+        } finally {
+            client.getLocalGenreTracks = originalLocal;
+            setTagRecordingTransportForTests(null);
+        }
+    });
+
+    it("does not swallow a bug on our own side of the call", async () => {
+        // A TypeError means we broke something; degrading would hide it.
+        setTagRecordingTransportForTests(async () => {
+            throw new TypeError("rows.map is not a function");
+        });
+        const originalLocal = client.getLocalGenreTracks;
+        client.getLocalGenreTracks = async () => [];
+        try {
+            await assert.rejects(
+                () => buildGenreListenMix("lib-1", "House", { seed: "s", count: 20 }),
+                /rows\.map is not a function/,
+            );
+        } finally {
+            client.getLocalGenreTracks = originalLocal;
+            setTagRecordingTransportForTests(null);
+        }
+    });
+
+    it("still fails loudly when the library itself has nothing", async () => {
+        setTagRecordingTransportForTests(async () => {
+            throw new Error("offline");
+        });
+        const originalLocal = client.getLocalGenreTracks;
+        client.getLocalGenreTracks = async () => [];
+        try {
+            await assert.rejects(
+                () => buildGenreListenMix("lib-1", "Nonesuch", { seed: "s", count: 20 }),
+                /No local tracks found/,
+            );
+        } finally {
+            client.getLocalGenreTracks = originalLocal;
+            setTagRecordingTransportForTests(null);
+        }
     });
 });
