@@ -22,9 +22,17 @@ export default class ProxyManager {
 
         for (const entry of ProxyManager.store.load()) {
             const proxy = ProxyManager.fromPersisted(entry);
-            if (proxy && !ProxyManager.isExpired(proxy)) {
-                ProxyManager.proxies.set(proxy.id, proxy);
+            if (!proxy) continue;
+            if (ProxyManager.isExpired(proxy)) {
+                // Dropping the record and leaving the file was the whole leak:
+                // a bake that expired while the process was down was never
+                // seen by the hourly cleaner, so its 1.7 GB stayed forever
+                // (#217). Expiry has to cost the same whether or not we were
+                // running when it happened.
+                ProxyManager.unlinkBakedFile(proxy);
+                continue;
             }
+            ProxyManager.proxies.set(proxy.id, proxy);
         }
 
         if (ProxyManager.cleanTimer) {
