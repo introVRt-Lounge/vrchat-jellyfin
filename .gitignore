@@ -15,3 +15,7 @@ localdocs/playwright-runs/
 # Agent chat dumps (never commit)
 agent chats/
 recovered_agent_chats/
+
+# Playwright browser-test output
+/test-results/
+/playwright-report/
