@@ -57,6 +57,7 @@ import {
 } from "../audio/listenCartResolve";
 import { buildAlbumListenMix, buildGenreListenMix } from "../audio/listenMixBuild";
 import { bakedAudioFilePath, isBakedAudioProxy, isSafeBakedPath } from "../audio/bakedStream";
+import { allowedBakeRoots } from "../audio/bakeDir";
 import { sweepBakeDir } from "../audio/bakeSweep";
 import {
     indexState,
@@ -795,7 +796,9 @@ app.post("/streams/:id/revoke", (req, res) => {
     }
     const filePath = bakedAudioFilePath(proxy);
     ProxyManager.deleteProxy(req.params.id);
-    if (filePath && isSafeBakedPath(filePath, audioBakeDir())) {
+    // A revoke kills the file wherever the record says it is, legacy
+    // directory included; only the sweep is pinned to the configured dir.
+    if (filePath && isSafeBakedPath(filePath, allowedBakeRoots())) {
         void deleteBakedFile(filePath);
     }
     void markRevoked(req.params.id);
@@ -1008,8 +1011,10 @@ app.get("/v/:id", async (req, res) => {
 
     if (isBakedAudioProxy(proxy)) {
         const filePath = bakedAudioFilePath(proxy);
-        const bakeDir = audioBakeDir();
-        if (!filePath || !isSafeBakedPath(filePath, bakeDir) || !existsSync(filePath)) {
+        // Against every root a bake may live in, not just the configured one:
+        // a URL minted before AUDIO_BAKE_DIR moved still points at a real file
+        // and must keep serving it (#221).
+        if (!filePath || !isSafeBakedPath(filePath, allowedBakeRoots()) || !existsSync(filePath)) {
             res.status(404).send("Album bake not found or expired. Mint a new URL from the UI.");
             return;
         }

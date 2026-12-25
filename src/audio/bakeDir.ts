@@ -18,6 +18,39 @@ export function audioBakeDir(): string {
     if (configured) {
         return configured;
     }
+    return legacyAudioBakeDir();
+}
+
+/**
+ * Where bakes landed before AUDIO_BAKE_DIR existed: beside the proxy store.
+ *
+ * Nothing new is written here once AUDIO_BAKE_DIR is set, but files minted
+ * before the move are still on that disk and their capability records still
+ * name them.
+ */
+export function legacyAudioBakeDir(): string {
     const store = process.env.PROXY_STORE_PATH || "./data/proxies.json";
     return path.join(path.dirname(store), "audio-bakes");
+}
+
+/**
+ * Every directory a bake may legitimately be *read* from, newest first.
+ *
+ * Setting AUDIO_BAKE_DIR on a live install must not kill URLs already handed
+ * out (#221), so containment for an existing capability is checked against
+ * this set rather than the configured directory alone. Writing and sweeping
+ * still happen only in `audioBakeDir()` - a legacy bake is readable until its
+ * capability expires, at which point ProxyManager unlinks it by its recorded
+ * path.
+ */
+export function allowedBakeRoots(): string[] {
+    const seen = new Set<string>();
+    const roots: string[] = [];
+    for (const root of [audioBakeDir(), legacyAudioBakeDir()]) {
+        const resolved = path.resolve(root);
+        if (seen.has(resolved)) continue;
+        seen.add(resolved);
+        roots.push(root);
+    }
+    return roots;
 }
