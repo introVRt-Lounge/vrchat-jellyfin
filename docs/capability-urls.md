@@ -62,6 +62,19 @@ points at is deleted too, which collects files whose record was lost
 altogether. Only `.mp4` files and job work directories are touched, so a
 mistyped `AUDIO_BAKE_DIR` cannot eat a media folder.
 
+### Moving the bake directory on a live install
+
+A capability record keeps the absolute path its bake was written to, so
+pointing `AUDIO_BAKE_DIR` somewhere new does not move the files that already
+exist. Those older URLs keep serving: a bake is served if it resolves inside
+either the configured directory or the legacy `audio-bakes/` beside
+`PROXY_STORE_PATH`, and refused otherwise, which is what stops a record naming
+something that is not a bake at all. Nothing new is written to the legacy
+directory, and the startup sweep never deletes outside the configured one -
+each leftover goes when its own capability expires and the app unlinks it by
+the path it recorded. Keep the old directory mounted until the longest
+outstanding TTL has passed, then it is empty and can go.
+
 ## Operator env
 
 ```
