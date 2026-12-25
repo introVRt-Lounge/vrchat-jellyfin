@@ -1014,8 +1014,7 @@ app.get("/v/:id", async (req, res) => {
         // Against every root a bake may live in, not just the configured one:
         // a URL minted before AUDIO_BAKE_DIR moved still points at a real file
         // and must keep serving it (#221).
-        const bakeRoots = allowedBakeRoots();
-        if (!filePath || !isSafeBakedPath(filePath, bakeRoots) || !existsSync(filePath)) {
+        if (!filePath || !isSafeBakedPath(filePath, allowedBakeRoots()) || !existsSync(filePath)) {
             res.status(404).send("Album bake not found or expired. Mint a new URL from the UI.");
             return;
         }
