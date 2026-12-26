@@ -135,8 +135,23 @@ curl -X POST https://host/listen/cart/stream \
 ```
 
 Responds `202` with an audio job (`statusUrl`, poll `GET /albums/jobs/:jobId`) or `200`
-with a reused capability. `visualize: true` routes the bake through the lumibake
-visualizer; TTL rules are the shared ones in [capability-urls.md](capability-urls.md).
+with a reused capability. TTL rules are the shared ones in
+[capability-urls.md](capability-urls.md).
+
+A cart takes the same DJ options as any other bake, and each one composes into
+the bake key so a different combination is a different capability:
+
+| Field | Key | Effect |
+|---|---|---|
+| `crossfade` | `:xf6` | Overlap the joins instead of hard cutting |
+| `beatmatch` | `:bm1` | Align the grids so the beat holds across a join |
+| `continuous` | `:cm2` | Phrase-aligned cue points - a continuous set, not outro into intro |
+| `reorder` | `:ro0` | Let the analysis choose the running order rather than keeping yours |
+| `visualize` | `:viz2` | Render MilkDrop visuals instead of cover art |
+
+`beatmatch` and `continuous` need the DJ analyser; `visualize` needs a visual
+baker. What happens when either is unavailable is set out in
+[dj-sets.md](dj-sets.md) - in short, the bake degrades rather than failing.
 
 ### Text tracklist to one VRChat URL
 
