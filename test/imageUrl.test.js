@@ -5,6 +5,8 @@ const assert = require("node:assert/strict");
 const {
     buildPublicImageUrl,
     buildUpstreamImageUrl,
+    imageCacheControl,
+    imageEtag,
     isAllowedImageType,
     sanitizeImageQuery,
 } = require("../dist/jellyfin/imageUrl");
@@ -72,5 +74,55 @@ describe("image URL helpers (no client-visible secrets)", () => {
         const q = sanitizeImageQuery({ type: "Primary" });
         assert.equal(q.maxWidth, 300);
         assert.equal(q.maxHeight, 450);
+    });
+});
+
+describe("artwork caching", () => {
+    it("overrides a Cache-Control that states no lifetime", () => {
+        // This is the whole bug: Jellyfin answers with a bare `public`, and the
+        // old code did `upstream || "public, max-age=86400"`. A non-empty string
+        // is truthy, so our default never applied and the browser re-fetched
+        // every album cover on every visit.
+        assert.match(imageCacheControl("public", { tagged: false }), /max-age=86400/);
+        assert.match(imageCacheControl("", { tagged: false }), /max-age=86400/);
+        assert.match(imageCacheControl(null, { tagged: false }), /max-age=86400/);
+        assert.match(imageCacheControl(undefined, { tagged: false }), /max-age=86400/);
+    });
+
+    it("defers to upstream when upstream actually states one", () => {
+        assert.equal(imageCacheControl("public, max-age=60", { tagged: false }), "public, max-age=60");
+        assert.equal(imageCacheControl("s-maxage=30", { tagged: true }), "s-maxage=30");
+        // "no-cache" states no lifetime, but it is a real instruction - we
+        // must not promise a year of freshness over the top of it.
+        assert.equal(imageCacheControl("no-cache", { tagged: true }), "no-cache");
+        assert.equal(imageCacheControl("private", { tagged: true }), "private");
+        assert.equal(imageCacheControl("no-store", { tagged: false }), "no-store");
+    });
+
+    it("caches tagged art hard, because the tag names the bytes", () => {
+        const cc = imageCacheControl("public", { tagged: true });
+        assert.match(cc, /max-age=31536000/);
+        assert.match(cc, /immutable/);
+    });
+
+    it("does not let 'max-age' inside another token count as a lifetime", () => {
+        assert.match(imageCacheControl("no-max-age-here", { tagged: false }), /max-age=86400/);
+    });
+
+    it("gives tagged art a token that changes with the tag and the size", () => {
+        const base = { imageType: "Primary", tag: "abc", maxWidth: 300, maxHeight: 300 };
+        assert.notEqual(imageEtag("i1", base), imageEtag("i1", { ...base, tag: "def" }));
+        assert.notEqual(imageEtag("i1", base), imageEtag("i1", { ...base, maxWidth: 160 }));
+        assert.notEqual(imageEtag("i1", base), imageEtag("i2", base));
+        assert.equal(imageEtag("i1", base), imageEtag("i1", { ...base }));
+    });
+
+    it("reads imageType as well as type, so Backdrop is not served as Primary", () => {
+        // Every hand-rolled URL in the React tree sends imageType=...; only
+        // buildPublicImageUrl sends type=. Reading one meant the other silently
+        // fell through to the Primary default.
+        assert.equal(sanitizeImageQuery({ imageType: "Backdrop" }).imageType, "Backdrop");
+        assert.equal(sanitizeImageQuery({ type: "Backdrop" }).imageType, "Backdrop");
+        assert.equal(sanitizeImageQuery({ imageType: "Nonsense" }), null);
     });
 });
