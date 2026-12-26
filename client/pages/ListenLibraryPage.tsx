@@ -292,6 +292,8 @@ function ListenLibraryPage() {
                     alt={album.name || 'Album'}
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
                     loading="lazy"
+                    decoding="async"
+                    fetchPriority="low"
                     onError={(e) => {
                       (e.target as HTMLImageElement).style.display = 'none';
                     }}
