@@ -1,0 +1,24 @@
+{
+  // The root tsconfig only includes "src", so client/ was never type-checked:
+  // vite transpiles TSX with esbuild, which strips types without checking them.
+  // A property that does not exist on its type therefore compiled, bundled and
+  // shipped, then threw at render and blanked the page. This config exists so
+  // that class fails in CI instead.
+  "compilerOptions": {
+    "target": "ES2020",
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "resolveJsonModule": true,
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "types": ["node"]
+  },
+  // client/ imports shared pure modules out of src/, so both are in the program.
+  "include": ["client", "src"],
+  "exclude": ["node_modules", "dist"]
+}

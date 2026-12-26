@@ -192,14 +192,48 @@ async function persist(): Promise<void> {
     await writeFile(storePath, JSON.stringify(rows, null, 0), "utf8");
 }
 
+/**
+ * Rows written before the record-a-tape rename carry `pressed` / `pressedAt`.
+ *
+ * The rename changed the type and the API but not the JSON already on disk, so
+ * every stored row arrived missing `recorded` - and the shelf read
+ * `tape.recorded.length`, which threw during render and blanked the whole
+ * Listen page. Renaming a persisted field is a migration, not a rename.
+ */
+export function migrateLedgerEntry(raw: unknown): LedgerEntry | null {
+    if (!raw || typeof raw !== "object") return null;
+    const row = raw as Record<string, unknown>;
+    if (typeof row.id !== "string" || !row.id) return null;
+    const list = (value: unknown): LedgerTrack[] => (Array.isArray(value) ? (value as LedgerTrack[]) : []);
+    return {
+        ...(row as unknown as LedgerEntry),
+        requested: list(row.requested),
+        recorded: list(row.recorded ?? row.pressed),
+        skipped: list(row.skipped),
+        recordedAt:
+            (typeof row.recordedAt === "string" && row.recordedAt) ||
+            (typeof row.pressedAt === "string" && row.pressedAt) ||
+            new Date(0).toISOString(),
+    };
+}
+
 export async function loadLedger(): Promise<void> {
     loaded = true;
     try {
         const raw = await readFile(ledgerStorePath(), "utf8");
-        const rows = JSON.parse(raw) as LedgerEntry[];
+        const rows = JSON.parse(raw) as unknown[];
         if (!Array.isArray(rows)) return;
-        for (const row of rows) {
-            if (row?.id) entries.set(row.id, row);
+        let migrated = 0;
+        for (const raw of rows) {
+            const row = migrateLedgerEntry(raw);
+            if (!row) continue;
+            if ((raw as Record<string, unknown>).pressed !== undefined) migrated += 1;
+            entries.set(row.id, row);
+        }
+        if (migrated) {
+            // Write the new shape back so the next read needs no translation.
+            await persist().catch(() => undefined);
+            console.log(`Listen ledger migrated ${migrated} pre-rename row(s)`);
         }
         console.log(`Listen ledger loaded ${entries.size} pressing(s) from disk`);
     } catch (err: unknown) {
