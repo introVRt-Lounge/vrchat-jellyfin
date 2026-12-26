@@ -110,7 +110,7 @@ function RecentTapesShelf() {
   // The entry holds the order, so editing it is just refilling the cart.
   const editOrder = (tape: Tape) => {
     cart.addMany(
-      tape.requested.map((track) => ({
+      (tape.requested ?? []).map((track) => ({
         itemId: track.itemId,
         name: track.name,
         artist: track.artist,
@@ -155,8 +155,8 @@ function RecentTapesShelf() {
                       </span>
                       <span className="block truncate text-xs text-gray-400">
                         {[
-                          `${tape.pressed.length} ${
-                            tape.pressed.length === 1 ? 'track' : 'tracks'
+                          `${(tape.recorded?.length ?? 0)} ${
+                            (tape.recorded?.length ?? 0) === 1 ? 'track' : 'tracks'
                           }`,
                           when(tape.recordedAt),
                           lifeLabel(tape),
@@ -183,7 +183,7 @@ function RecentTapesShelf() {
                           </Button>
                         </>
                       )}
-                      {tape.requested.length > 0 && (
+                      {(tape.requested?.length ?? 0) > 0 && (
                         <>
                           <Button size="sm" variant="light" onPress={() => editOrder(tape)}>
                             Edit this order
@@ -238,10 +238,10 @@ function RecentTapesShelf() {
                     </div>
                   )}
 
-                  {tape.skipped.length > 0 && (
+                  {(tape.skipped?.length ?? 0) > 0 && (
                     <p className="mt-1 text-xs text-amber-300">
                       Recorded without{' '}
-                      {tape.skipped.map((track) => `"${track.name || 'Untitled'}"`).join(', ')} —
+                      {(tape.skipped ?? []).map((track) => `"${track.name || 'Untitled'}"`).join(', ')} —
                       silence.
                     </p>
                   )}

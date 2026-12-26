@@ -27,11 +27,13 @@ function TVShowPage() {
 
       try {
         // First get show details
-        const showData = await fetchJsonWithRetry(`/items/${showId}/details`);
+        const showData = await fetchJsonWithRetry<{ name?: string | null }>(
+          `/items/${showId}/details`,
+        );
         setShowName(showData.name || 'Unknown Show');
 
         // Then get seasons
-        const seasonsData = await fetchJsonWithRetry(`/tvshows/${showId}/seasons`);
+        const seasonsData = await fetchJsonWithRetry<Season[]>(`/tvshows/${showId}/seasons`);
         setSeasons(seasonsData);
       } catch (err) {
         console.error('Error fetching seasons:', err);

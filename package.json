@@ -4,11 +4,12 @@
   "description": "",
   "main": "dist/index.js",
   "scripts": {
-    "test": "npx tsc && npx vite build && node --test test/*.test.js",
-    "build": "npx tsc && npx vite build",
+    "test": "npx tsc && npm run typecheck:client && npx vite build && node --test test/*.test.js",
+    "build": "npx tsc && npm run typecheck:client && npx vite build",
     "start": "node dist/index.js",
     "start:docker": "nodemon dist/index.js",
-    "test:e2e": "npx tsc && npx vite build && npx playwright test"
+    "test:e2e": "npx tsc && npx vite build && npx playwright test",
+    "typecheck:client": "tsc -p tsconfig.client.json --noEmit"
   },
   "keywords": [],
   "author": "",

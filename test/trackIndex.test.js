@@ -280,3 +280,98 @@ describe("build-a-mix surface", () => {
         assert.match(server, /app\.get\("\/listen\/:libraryId\/mix", requireSiteFeature\("listen"\)/);
     });
 });
+
+
+describe("ledger rows written before the rename", () => {
+    const { migrateLedgerEntry } = require("../dist/audio/listenLedger");
+
+    /**
+     * The rename changed the type and the API but not the JSON on disk, so every
+     * stored row arrived without `recorded` - and the shelf read its length,
+     * which threw during render and blanked the whole Listen page.
+     */
+    it("maps the old pressed fields onto the new names", () => {
+        const legacy = {
+            id: "20261223T001546Z-4a50f9db",
+            bakeKey: "cart1:abc",
+            kind: "cart",
+            label: "Mix cart",
+            requested: [{ itemId: "t1", name: "A", artist: "X" }],
+            pressed: [{ itemId: "t1", name: "A", artist: "X" }],
+            skipped: [],
+            visualize: false,
+            crossfadeMs: 0,
+            proxyId: "cap1",
+            pressedAt: "2026-12-23T00:15:46.000Z",
+            expiresAt: null,
+            status: "live",
+        };
+        const row = migrateLedgerEntry(legacy);
+        assert.ok(Array.isArray(row.recorded), "recorded must exist after migration");
+        assert.equal(row.recorded.length, 1);
+        assert.equal(row.recordedAt, "2026-12-23T00:15:46.000Z");
+    });
+
+    it("never leaves the array fields undefined, whatever the row holds", () => {
+        const row = migrateLedgerEntry({ id: "x" });
+        assert.deepEqual(row.requested, []);
+        assert.deepEqual(row.recorded, []);
+        assert.deepEqual(row.skipped, []);
+        assert.equal(typeof row.recordedAt, "string");
+    });
+
+    it("leaves an already-migrated row alone", () => {
+        const row = migrateLedgerEntry({
+            id: "y",
+            recorded: [{ itemId: "t9", name: "B", artist: "Y" }],
+            recordedAt: "2026-12-25T00:00:00.000Z",
+        });
+        assert.equal(row.recorded.length, 1);
+        assert.equal(row.recordedAt, "2026-12-25T00:00:00.000Z");
+    });
+
+    it("drops junk rather than admitting a row with no id", () => {
+        assert.equal(migrateLedgerEntry(null), null);
+        assert.equal(migrateLedgerEntry("nope"), null);
+        assert.equal(migrateLedgerEntry({ noId: true }), null);
+    });
+});
+
+describe("the client is type-checked", () => {
+    /**
+     * The root tsconfig only includes "src", and vite strips types without
+     * checking them - so `tape.pressed` on a type without that property
+     * compiled, bundled, shipped, and blanked the page at render.
+     */
+    it("has a client tsconfig covering client/", () => {
+        const cfg = read("tsconfig.client.json");
+        assert.match(cfg, /"include":\s*\[\s*"client"/);
+        assert.match(cfg, /"noEmit":\s*true/);
+        assert.match(cfg, /"strict":\s*true/);
+    });
+
+    it("runs that check in build and test, not just on request", () => {
+        const pkg = JSON.parse(read("package.json"));
+        assert.match(pkg.scripts["typecheck:client"], /tsconfig\.client\.json/);
+        assert.match(pkg.scripts.test, /typecheck:client/);
+        assert.match(pkg.scripts.build, /typecheck:client/);
+    });
+});
+
+describe("the migration actually finishes", () => {
+    const { migrateLedgerEntry } = require("../dist/audio/listenLedger");
+
+    it("drops the legacy keys instead of carrying them forward", () => {
+        // persist() writes the migrated object straight back, so keeping the old
+        // keys would re-save the old shape on every load - forever.
+        const row = migrateLedgerEntry({
+            id: "z",
+            pressed: [{ itemId: "t1", name: "A", artist: "X" }],
+            pressedAt: "2026-12-23T00:00:00.000Z",
+        });
+        assert.equal("pressed" in row, false, "legacy pressed must not survive");
+        assert.equal("pressedAt" in row, false, "legacy pressedAt must not survive");
+        assert.equal(row.recorded.length, 1, "but its data must");
+        assert.equal(row.recordedAt, "2026-12-23T00:00:00.000Z");
+    });
+});

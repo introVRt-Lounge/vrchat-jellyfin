@@ -587,17 +587,21 @@ function SubtitleModal({
                         : 'Defaults to none. Change only if you want burns for the headset.'
                     }
                   >
-                    <SelectItem key="none" textValue="No subtitles">
-                      No subtitles
-                    </SelectItem>
-                    {subtitles.map((s) => (
-                      <SelectItem
-                        key={String(s.index)}
-                        textValue={`${languageLabel(s.language)} (track ${s.index})`}
-                      >
-                        {languageLabel(s.language)} (track {s.index})
-                      </SelectItem>
-                    ))}
+                    {/* One flat array: HeroUI's collection type rejects a
+                        static child sitting beside a mapped array. */}
+                    {[
+                      <SelectItem key="none" textValue="No subtitles">
+                        No subtitles
+                      </SelectItem>,
+                      ...subtitles.map((s) => (
+                        <SelectItem
+                          key={String(s.index)}
+                          textValue={`${languageLabel(s.language)} (track ${s.index})`}
+                        >
+                          {languageLabel(s.language)} (track {s.index})
+                        </SelectItem>
+                      )),
+                    ]}
                   </Select>
 
                   {/* 2. Common: TTL — both paths */}
