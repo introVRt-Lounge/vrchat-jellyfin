@@ -6,7 +6,7 @@ import ProxyManager from "../jellyfin/proxy/proxyManager";
 import { client } from "../jellyfin";
 import { logJellyfinError } from "../jellyfin/safeLog";
 import { ProxyOptions, SubtitleMethod } from "../jellyfin/proxy/proxy";
-import { isAllowedImageType, sanitizeImageQuery } from "../jellyfin/imageUrl";
+import { imageCacheControl, imageEtag, isAllowedImageType, sanitizeImageQuery } from "../jellyfin/imageUrl";
 import { buildUiConfigForRequest } from "./uiConfig";
 import { resolveSiteProfileFromHeaders } from "./siteProfile";
 import { initAlbumRequests, initMovieRequests } from "../request";
@@ -979,6 +979,19 @@ app.get("/img/:itemId", requireJellyfin, async (req, res) => {
         return;
     }
 
+    // A tagged URL names its own bytes: Jellyfin changes the tag when the art
+    // changes. So a matching If-None-Match can be answered here, without waking
+    // Jellyfin or the spinning disk the artwork lives on.
+    // Deliberately not set on the response yet: a 404 carrying a validator would
+    // let a browser revalidate missing art into a 304 forever.
+    const etag = sanitized.tag ? imageEtag(itemId, sanitized) : null;
+    if (etag && req.headers["if-none-match"] === etag) {
+        res.setHeader("ETag", etag);
+        res.setHeader("Cache-Control", imageCacheControl(null, { tagged: true }));
+        res.status(304).end();
+        return;
+    }
+
     try {
         const response = await client.getItemImage(itemId, sanitized.imageType, {
             tag: sanitized.tag,
@@ -992,11 +1005,15 @@ app.get("/img/:itemId", requireJellyfin, async (req, res) => {
         }
 
         const contentType = response.headers.get("content-type");
-        const cacheControl = response.headers.get("cache-control");
-        const etag = response.headers.get("etag");
         if (contentType) res.setHeader("Content-Type", contentType);
+        // Only real art gets a validator. Untagged requests get none at all: it
+        // would be derived from the URL alone, so new art behind an unchanged
+        // URL could never reach a browser holding it.
         if (etag) res.setHeader("ETag", etag);
-        res.setHeader("Cache-Control", cacheControl || "public, max-age=86400");
+        res.setHeader(
+            "Cache-Control",
+            imageCacheControl(response.headers.get("cache-control"), { tagged: Boolean(sanitized.tag) }),
+        );
 
         response.body.pipe(res);
     } catch (err) {
