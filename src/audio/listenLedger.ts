@@ -204,9 +204,16 @@ export function migrateLedgerEntry(raw: unknown): LedgerEntry | null {
     if (!raw || typeof raw !== "object") return null;
     const row = raw as Record<string, unknown>;
     if (typeof row.id !== "string" || !row.id) return null;
-    const list = (value: unknown): LedgerTrack[] => (Array.isArray(value) ? (value as LedgerTrack[]) : []);
+    const list = (value: unknown): LedgerTrack[] =>
+        Array.isArray(value) ? (value as LedgerTrack[]) : [];
+    // Drop the legacy keys rather than spreading them through: persist() writes
+    // this object straight back, so keeping them would re-save the old shape
+    // forever and the migration would never actually finish.
+    const { pressed, pressedAt, ...rest } = row;
+    void pressed;
+    void pressedAt;
     return {
-        ...(row as unknown as LedgerEntry),
+        ...(rest as unknown as LedgerEntry),
         requested: list(row.requested),
         recorded: list(row.recorded ?? row.pressed),
         skipped: list(row.skipped),
@@ -224,10 +231,11 @@ export async function loadLedger(): Promise<void> {
         const rows = JSON.parse(raw) as unknown[];
         if (!Array.isArray(rows)) return;
         let migrated = 0;
-        for (const raw of rows) {
-            const row = migrateLedgerEntry(raw);
+        for (const stored of rows) {
+            const row = migrateLedgerEntry(stored);
             if (!row) continue;
-            if ((raw as Record<string, unknown>).pressed !== undefined) migrated += 1;
+            const legacy = stored as Record<string, unknown>;
+            if (legacy.pressed !== undefined || legacy.pressedAt !== undefined) migrated += 1;
             entries.set(row.id, row);
         }
         if (migrated) {

@@ -357,3 +357,21 @@ describe("the client is type-checked", () => {
         assert.match(pkg.scripts.build, /typecheck:client/);
     });
 });
+
+describe("the migration actually finishes", () => {
+    const { migrateLedgerEntry } = require("../dist/audio/listenLedger");
+
+    it("drops the legacy keys instead of carrying them forward", () => {
+        // persist() writes the migrated object straight back, so keeping the old
+        // keys would re-save the old shape on every load - forever.
+        const row = migrateLedgerEntry({
+            id: "z",
+            pressed: [{ itemId: "t1", name: "A", artist: "X" }],
+            pressedAt: "2026-12-23T00:00:00.000Z",
+        });
+        assert.equal("pressed" in row, false, "legacy pressed must not survive");
+        assert.equal("pressedAt" in row, false, "legacy pressedAt must not survive");
+        assert.equal(row.recorded.length, 1, "but its data must");
+        assert.equal(row.recordedAt, "2026-12-23T00:00:00.000Z");
+    });
+});
