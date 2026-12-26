@@ -13,7 +13,7 @@ const {
     trackIndexPath,
 } = require("../dist/audio/trackIndex");
 const { rebuildTrackIndex, indexProgress } = require("../dist/audio/trackIndexBuild");
-const { previewArgs, previewWindow, WADSWORTH } = require("../dist/audio/trackPreview");
+const { previewBudgetBytes, previewStartTicks, previewWindow, WADSWORTH } = require("../dist/audio/trackPreview");
 
 const LIB = "lib1";
 const ticks = (seconds) => seconds * 10_000_000;
@@ -215,11 +215,28 @@ describe("preview window", () => {
         assert.equal(w.durationSeconds, 24);
     });
 
-    it("seeks before decoding, or a long track takes seconds to audition", () => {
-        const args = previewArgs("http://jellyfin/audio", previewWindow(ticks(600)));
-        assert.ok(args.indexOf("-ss") < args.indexOf("-i"), "-ss must precede -i for an input seek");
-        assert.equal(args[args.length - 1], "pipe:1");
-        assert.ok(args.includes("-vn"));
+    it("asks Jellyfin to seek, in ticks, to the Wadsworth point", () => {
+        // Production failed with "Failed to resolve hostname jellyfin" when ffmpeg
+        // held the URL, and a byte offset into a static file has no container
+        // header. Jellyfin seeks instead, and it wants 100ns ticks.
+        const w = previewWindow(ticks(600));
+        assert.equal(previewStartTicks(w), Math.round(600 * WADSWORTH) * 10_000_000);
+        assert.equal(Number.isInteger(previewStartTicks(w)), true);
+        assert.equal(previewStartTicks(previewWindow(null)), 0);
+    });
+
+    it("budgets only the snippet, so the transcode stops instead of running the track out", () => {
+        const w = previewWindow(ticks(600));
+        const budget = previewBudgetBytes(w, 96_000);
+        const audioBytes = (w.durationSeconds * 96_000) / 8;
+        assert.ok(budget > audioBytes, "leaves room for the ID3 tag ahead of frame one");
+        // The guard that matters: a 24s snippet must not pull a whole 10 minute track.
+        assert.ok(budget < audioBytes * 3, `budget ${budget} is snippet-sized`);
+    });
+
+    it("seeks by time, never by byte offset, so FLAC and M4A still decode", () => {
+        const preview = require("../dist/audio/trackPreview");
+        assert.equal(typeof preview.previewByteRange, "undefined");
     });
 });
 
@@ -265,7 +282,7 @@ describe("build-a-mix surface", () => {
         assert.match(page, /row\.playCount/);
         assert.match(page, /row\.favorite/);
         assert.match(page, /copies > 1/);
-        assert.match(page, /row\.genres\.slice/);
+        assert.match(page, /orderedGenres\(row\.genres, genre\)\.slice/);
     });
 
     it("treats target length as an input, not a readout", () => {

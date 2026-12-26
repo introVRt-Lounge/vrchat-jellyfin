@@ -62,7 +62,7 @@ import { sweepBakeDir } from "../audio/bakeSweep";
 import {
     indexState,
     indexedGenres,
-    searchTracks,
+    searchTracksPage,
 } from "../audio/trackIndex";
 import {
     indexProgress,
@@ -70,9 +70,10 @@ import {
     startTrackIndexRebuild,
     type LibraryTrackPager,
 } from "../audio/trackIndexBuild";
-import { previewArgs, previewWindow } from "../audio/trackPreview";
+import { PREVIEW_BITRATE, previewBudgetBytes, previewStartTicks, previewWindow } from "../audio/trackPreview";
 import { ffmpegBinary } from "../audio/albumBake";
 import { spawn } from "child_process";
+import { Readable } from "stream";
 
 import { parseAlbumListQuery } from "../jellyfin/albumListQuery";
 import { composeBakeKey, findReusableBake } from "../audio/bakeReuse";
@@ -300,7 +301,7 @@ app.get("/music/:libraryId/search", requireJellyfin, (req, res) => {
         return;
     }
     const sortParam = typeof req.query.sort === "string" ? req.query.sort : "";
-    const tracks = searchTracks({
+    const page = searchTracksPage({
         libraryId,
         q: typeof req.query.q === "string" ? req.query.q : undefined,
         genre: typeof req.query.genre === "string" && req.query.genre ? req.query.genre : undefined,
@@ -308,7 +309,8 @@ app.get("/music/:libraryId/search", requireJellyfin, (req, res) => {
         sort: sortParam === "recent" || sortParam === "played" ? sortParam : "relevance",
     });
     res.json({
-        tracks,
+        tracks: page.tracks,
+        total: page.total,
         index: { ...state, building: Boolean(indexProgress(libraryId)?.running) },
     });
 });
@@ -345,25 +347,42 @@ app.get("/tracks/:trackId/preview", requireJellyfin, async (req, res) => {
             return;
         }
         const window = previewWindow(audio.track.runtimeTicks);
-        const args = previewArgs(client.buildStaticAudioUrl(req.params.trackId), window);
+
+        // No ffmpeg here on purpose: the bundled static binary cannot resolve
+        // the Jellyfin hostname through Docker's embedded DNS, and a byte-offset
+        // seek into a static file has no container header. Jellyfin seeks and
+        // transcodes, and hands back an MP3 the browser can play as-is.
+        const upstream = await fetch(
+            client.buildAudioPreviewUrl(req.params.trackId, previewStartTicks(window), PREVIEW_BITRATE),
+        );
+        if (!upstream.ok || !upstream.body) {
+            res.status(502).json({ error: "Could not read that track" });
+            return;
+        }
+
         res.setHeader("Content-Type", "audio/mpeg");
         res.setHeader("Cache-Control", "private, max-age=300");
         res.setHeader("X-Preview-Start", String(window.startSeconds));
-        const ff = spawn(ffmpegBinary(), args, { stdio: ["ignore", "pipe", "pipe"] });
-        let stderr = "";
-        ff.stderr.on("data", (chunk) => {
-            stderr += String(chunk);
+
+        // Take only the snippet, then hang up - that is what stops the transcode.
+        const budget = previewBudgetBytes(window, PREVIEW_BITRATE);
+        const reader = upstream.body.getReader();
+        let sent = 0;
+        let aborted = false;
+        req.on("close", () => {
+            aborted = true;
+            void reader.cancel().catch(() => undefined);
         });
-        ff.stdout.pipe(res);
-        ff.on("error", () => {
-            if (!res.headersSent) res.status(502).json({ error: "Preview failed" });
-            else res.end();
-        });
-        ff.on("close", (code) => {
-            if (code !== 0 && stderr) console.warn(`Preview ffmpeg exit ${code}: ${stderr.slice(-200)}`);
-            res.end();
-        });
-        req.on("close", () => ff.kill("SIGKILL"));
+        while (sent < budget && !aborted) {
+            const { done, value } = await reader.read();
+            if (done || !value) break;
+            sent += value.length;
+            if (!res.write(Buffer.from(value))) {
+                await new Promise<void>((resolve) => res.once("drain", resolve));
+            }
+        }
+        if (!aborted) void reader.cancel().catch(() => undefined);
+        res.end();
     } catch (error) {
         logJellyfinError("Error building track preview:", error);
         if (!res.headersSent) res.status(500).json({ error: "Preview failed" });

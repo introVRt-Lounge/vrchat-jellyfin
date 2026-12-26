@@ -204,6 +204,8 @@ function MixCartPanel() {
                     src={coverUrl(track)}
                     alt=""
                     loading="lazy"
+                    decoding="async"
+                    fetchPriority="low"
                     className="h-14 w-14 shrink-0 rounded bg-gray-800 object-cover"
                     onError={(e) => {
                       (e.target as HTMLImageElement).style.visibility = 'hidden';

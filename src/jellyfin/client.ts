@@ -207,6 +207,23 @@ export default class JellyfinClient {
         return url.toString();
     }
 
+    /**
+     * Audition snippet, seeked and transcoded by Jellyfin.
+     *
+     * Deliberately not the static file. A snippet from the middle means seeking,
+     * and a byte offset into a static file lands mid-frame with no container
+     * header - fine for MP3, fatal for FLAC or M4A. Jellyfin knows every
+     * container we hold, so it does the seek and hands back a playable MP3.
+     */
+    public buildAudioPreviewUrl(itemId: string, startTimeTicks: number, bitRate: number): string {
+        const url = new URL(`${this.serverUrl}/Audio/${itemId}/stream.mp3`);
+        url.searchParams.set("api_key", this.apiKey);
+        url.searchParams.set("audioCodec", "mp3");
+        url.searchParams.set("audioBitRate", String(bitRate));
+        url.searchParams.set("startTimeTicks", String(Math.max(0, Math.round(startTimeTicks))));
+        return url.toString();
+    }
+
     /** Original audio file for album bake (no Jellyfin transcode). */
     public buildStaticAudioUrl(itemId: string): string {
         const url = new URL(`${this.serverUrl}/Audio/${itemId}/stream`);

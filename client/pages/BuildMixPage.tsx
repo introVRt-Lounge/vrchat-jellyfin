@@ -47,6 +47,18 @@ type IndexInfo = {
   scanned?: number;
 };
 
+/**
+ * Put the genre being filtered on first.
+ *
+ * Genres come back alphabetically, and a track tagged
+ * [Christmas Music, House, Pop, Pop Rock] showed its first two - so a House
+ * filter looked like it was returning things that are not House. They were.
+ */
+function orderedGenres(genres: string[], filtered: string): string[] {
+  if (!filtered) return genres;
+  return [filtered, ...genres.filter((g) => g !== filtered)];
+}
+
 const TARGETS = [
   { key: '0', label: 'No target' },
   { key: '1800000', label: '30 minutes' },
@@ -86,11 +98,13 @@ function BuildMixPage() {
   );
 
   const [rows, setRows] = useState<IndexedRow[]>([]);
+  const [total, setTotal] = useState(0);
   const [index, setIndex] = useState<IndexInfo | null>(null);
   const [genres, setGenres] = useState<Array<{ genre: string; tracks: number }>>([]);
   const [busy, setBusy] = useState(false);
   const [cursor, setCursor] = useState(0);
   const [playing, setPlaying] = useState('');
+  const [previewError, setPreviewError] = useState('');
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
 
@@ -105,9 +119,10 @@ function BuildMixPage() {
     const timer = window.setTimeout(() => {
       fetch(`/music/${libraryId}/search?${params}`)
         .then((response) => (response.ok ? response.json() : { tracks: [] }))
-        .then((data: { tracks?: IndexedRow[]; index?: IndexInfo }) => {
+        .then((data: { tracks?: IndexedRow[]; total?: number; index?: IndexInfo }) => {
           if (cancelled) return;
           setRows(Array.isArray(data.tracks) ? data.tracks : []);
+          setTotal(typeof data.total === 'number' ? data.total : 0);
           if (data.index) setIndex(data.index);
           setCursor(0);
         })
@@ -157,16 +172,25 @@ function BuildMixPage() {
       audioRef.current.pause();
       audioRef.current = null;
     }
+    setPreviewError('');
     if (playing === row.itemId) {
       setPlaying('');
       return;
     }
     const audio = new Audio(`/tracks/${row.itemId}/preview`);
     audio.addEventListener('ended', () => setPlaying(''));
-    audio.addEventListener('error', () => setPlaying(''));
+    // A silent revert to the play icon is indistinguishable from a dead button,
+    // which is exactly how the broken preview looked for a week. Say it failed.
+    audio.addEventListener('error', () => {
+      setPlaying('');
+      setPreviewError(`Could not preview ${row.name || 'that track'}.`);
+    });
     audioRef.current = audio;
     setPlaying(row.itemId);
-    void audio.play().catch(() => setPlaying(''));
+    void audio.play().catch(() => {
+      setPlaying('');
+      setPreviewError(`Could not preview ${row.name || 'that track'}.`);
+    });
   }, [playing]);
 
   useEffect(() => () => audioRef.current?.pause(), []);
@@ -315,9 +339,21 @@ function BuildMixPage() {
             startContent={<MagnifyingGlassIcon className="w-4 h-4" />}
           />
           <p className="mt-2 text-sm text-gray-400">
-            {busy ? 'Searching…' : `${rows.length} ${rows.length === 1 ? 'track' : 'tracks'}`}
+            {busy
+              ? 'Searching…'
+              : total > rows.length
+                ? `Showing ${rows.length} of ${total.toLocaleString()} matches`
+                : `${rows.length} ${rows.length === 1 ? 'track' : 'tracks'}`}
             {genre ? ` in ${genre}` : ''}
+            {!busy && total > rows.length && (
+              <span className="text-gray-500"> · narrow it by typing</span>
+            )}
           </p>
+          {previewError && (
+            <p className="mt-1 text-sm text-amber-300" role="alert" data-testid="preview-error">
+              {previewError}
+            </p>
+          )}
 
           <ul className="mt-3 divide-y divide-gray-800">
             {rows.map((row, i) => (
@@ -356,7 +392,7 @@ function BuildMixPage() {
                   </span>
                 </span>
                 <span className="hidden shrink-0 gap-1 sm:flex">
-                  {row.genres.slice(0, 2).map((g) => (
+                  {orderedGenres(row.genres, genre).slice(0, 2).map((g) => (
                     <Chip
                       key={g}
                       size="sm"

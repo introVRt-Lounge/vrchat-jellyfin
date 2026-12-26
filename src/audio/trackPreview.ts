@@ -46,25 +46,23 @@ export function previewWindow(
     };
 }
 
+/** Low enough to start instantly over the network. This is an audition, not a render. */
+export const PREVIEW_BITRATE = 96_000;
+
+export function previewStartTicks(window: PreviewWindow): number {
+    return Math.round(window.startSeconds * TICKS_PER_SECOND);
+}
+
 /**
- * ffmpeg argv for the snippet.
+ * How many bytes to take before hanging up on Jellyfin.
  *
- * `-ss` before `-i` so the seek happens on input and ffmpeg does not decode the
- * skipped head - on a long track that is the difference between instant and
- * several seconds. Output is low-bitrate mono MP3: this is an audition, not a
- * render, and it has to start playing immediately over the network.
+ * Jellyfin has no "stop after N seconds" - asked for a snippet it will happily
+ * transcode the rest of the track. So the caller counts bytes and closes the
+ * connection, which stops the transcode. The headroom covers the ID3 tag
+ * Jellyfin writes ahead of the first frame, which is not part of the audio.
  */
-export function previewArgs(sourceUrl: string, window: PreviewWindow): string[] {
-    return [
-        "-hide_banner",
-        "-loglevel", "error",
-        "-ss", String(window.startSeconds),
-        "-i", sourceUrl,
-        "-t", String(window.durationSeconds),
-        "-vn",
-        "-ac", "1",
-        "-b:a", "96k",
-        "-f", "mp3",
-        "pipe:1",
-    ];
+const ID3_HEADROOM_BYTES = 64 * 1024;
+
+export function previewBudgetBytes(window: PreviewWindow, bitRate = PREVIEW_BITRATE): number {
+    return Math.ceil((window.durationSeconds * bitRate) / 8) + ID3_HEADROOM_BYTES;
 }

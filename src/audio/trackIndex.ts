@@ -153,7 +153,17 @@ export type TrackSearchOptions = {
     sort?: "relevance" | "recent" | "played";
 };
 
+export type TrackSearchResult = {
+    tracks: TrackSearchRow[];
+    /** How many rows matched before the page limit - "60 of 3,435". */
+    total: number;
+};
+
 export function searchTracks(opts: TrackSearchOptions): TrackSearchRow[] {
+    return searchTracksPage(opts).tracks;
+}
+
+export function searchTracksPage(opts: TrackSearchOptions): TrackSearchResult {
     const handle = openTrackIndex();
     const limit = Math.min(200, Math.max(1, opts.limit || 50));
     // Over-fetch so collapsing duplicates still fills the page.
@@ -194,6 +204,11 @@ export function searchTracks(opts: TrackSearchOptions): TrackSearchRow[] {
     `;
     params.push(fetchLimit);
 
+    // Same filter, no limit: the UI has to be able to say what it is not showing.
+    const countSql = `SELECT COUNT(*) AS n FROM ${from} WHERE ${where.join(" AND ")}`;
+    const counted = handle.prepare(countSql).get(...params.slice(0, -1)) as { n?: number } | undefined;
+    const total = Number(counted?.n || 0);
+
     const rows = handle.prepare(sql).all(...params) as Array<Record<string, unknown>>;
     const genreStmt = handle.prepare("SELECT genre FROM track_genres WHERE itemId = ? ORDER BY genre");
     const mapped: TrackSearchRow[] = rows.map((row) => ({
@@ -211,7 +226,7 @@ export function searchTracks(opts: TrackSearchOptions): TrackSearchRow[] {
         createdAt: (row.createdAt as string) ?? null,
         copies: 1,
     }));
-    return collapseDuplicates(mapped).slice(0, limit);
+    return { tracks: collapseDuplicates(mapped).slice(0, limit), total };
 }
 
 /** Genres present in this library, with how many tracks carry each. */
