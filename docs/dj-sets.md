@@ -201,6 +201,11 @@ that order and the bake job unwraps it in reverse.
 | `DJ_ANALYZE_URLS` | - | Comma-separated ring, tried in order like `LUMIBAKE_BAKE_URLS` |
 | `DJ_ANALYZE_TOKEN` | - | Bearer token shared with the analyser |
 | `DJ_ANALYZE_CONCURRENCY` | 2 per healthy host | Tracks analysed at once, capped at 12 |
+| `DJ_GRID_STORE_PATH` | `dj-grids.db` beside `PROXY_STORE_PATH` | Where analysed beat grids are kept |
+| `AUDIO_BAKE_DIR` | beside `PROXY_STORE_PATH` | Where finished MP4s land. An hour of visuals is ~1.7 GB, so point this at a disk with room (#217) |
+| `LUMIBAKE_BAKE_URLS` | - | Comma-separated ring of visual bakers |
+| `LUMIBAKE_PROBE_OFF` | unset | Set to disable preset screening in the baker |
+| `LUMIBAKE_PROBE_LUMA_MAX` / `_CLIP_MAX` / `_CHROMA_MAX` | `150` / `0.20` / `20` | Preset rejection thresholds, tunable without a rebuild |
 
 The analyser ships as its own image, published alongside the app image on
 every push to master. Running one takes no Python setup at all:
@@ -297,15 +302,78 @@ minute per track the first time, then cached.
 
 ## Bake time
 
-Measured on the dev box with two tracks, 15.9 minutes of audio:
+Measured in production, not on a dev box. All times are wall clock from the
+job being accepted to the capability being minted.
 
-| Stage | Hard cut | DJ join |
-|---|---|---|
-| Loudness probe (per track) | - | 1.7 s |
-| Crossfade render | - | 0.7 s |
-| Stills plus mux | 27.0 s | 34.5 s |
+| What | Tracks | Audio | Time |
+|---|---|---|---|
+| Album, cover art | 15 | 1:00:27 | 2.6 min |
+| Album, MilkDrop visuals | 15 | 1:00:27 | 6.7 min |
+| Album, MilkDrop visuals | 21 | - | 5.5 min |
+| Genre mix, crossfade + beat match + continuous, cold analysis | 20 | ~2 h | 11.7 min |
 
-A DJ join costs roughly 30% more encode time plus about 1.7 s per track of
-analysis. It stays far cheaper than the alternative the issue measures against -
-pasting each album separately - because the operator still waits on exactly one
-bake and pastes exactly one URL.
+Visuals roughly double an hour-long album. The genre-mix figure is the
+expensive case because nothing was analysed yet: analysis costs about nine
+seconds of wall clock per minute of audio, which on two hours of music is most
+of that eleven minutes. Once a track is in the grid store it costs nothing, so
+the same set rebakes far faster - see "Analyse the library once".
+
+## When a dependency is missing
+
+None of the three services a DJ bake leans on is reliably up, so none of them
+is allowed to cost the operator a finished mix.
+
+| Unavailable | What happens |
+|---|---|
+| ListenBrainz tag radio | The pool is built from the local library alone and the window reports `tagRadioUnavailable`, because the same seed can then pick a different tracklist (#212) |
+| Visual bakers | The audio is already mixed, so the bake falls through to the cover-art render and the job carries a `warning` naming what was dropped - amber in the dialog, distinct from the red that means the bake failed (#216) |
+| DJ analyser, with grids already stored | Nothing is called at all. A pre-warmed set bakes with the analyser switched off (#210) |
+| DJ analyser, with some tracks new | The misses are skipped rather than failing the bake, and the stored grids carry the mix (#210) |
+
+A visual bake used to die at five minutes regardless: the baker sends no
+response header until the MP4 is finished, and Node's global `fetch` is undici,
+whose `headersTimeout` is 300 s. Any album longer than about ten minutes was
+therefore impossible, while the short ones used for testing always passed. The
+call now goes through node-fetch, which has no such cap (#216).
+
+## Unusable presets
+
+Two MilkDrop failure modes reached finished tapes. One washes the frame to
+near-white so the HUD cannot be read; the other is full-saturation colour
+speckle at pixel scale, which h264 cannot carry because chroma is subsampled -
+it arrives as a mess and takes the HUD with it.
+
+These cannot be screened offline, which was tried first. The presets are
+audio-reactive: the one that failed on a real track measured `clip=0.021`
+against pink noise and `clip=0.310` against the music it actually ran with, so
+a sweep of the whole library would have passed it. The baker instead samples
+each track's opening twice a second and swaps a preset that fails most of six
+samples, up to four attempts (heavygee/lumibake#57). It costs about 0.2% of the
+frame loop.
+
+## Where bakes live
+
+`AUDIO_BAKE_DIR` decides. Unset, it sits beside the JSON stores, which on a
+compose deployment means inside the `/data` volume - the wrong disk for
+gigabyte files (#217).
+
+Bakes are collected in two places. A capability that expires while the process
+is running has its file unlinked; a capability that lapsed while the container
+was down used to have its record dropped and its MP4 orphaned forever, so a
+sweep now runs once at startup and deletes anything in the bake directory that
+no live capability points at (#220). It only ever touches `.mp4` files and
+job-id-shaped work directories, and never runs on a timer - mid-render the
+output exists with no capability minted yet.
+
+Moving `AUDIO_BAKE_DIR` on a live install is safe: existing capabilities name
+the old path and are still served from there, because containment is checked
+against both the configured directory and the legacy one (#222). Deletion is
+still confined to the configured directory.
+
+## What is not built yet
+
+| | |
+|---|---|
+| #218 | A live frame from the renderer while a visual bake runs. Six minutes of blank progress bar is how two unusable presets reached a finished hour-long mix before anyone saw them |
+| #219 | Publishing HLS to OCI as the bake renders, which would remove the local gigabyte file and make the partial playable - subsuming both #217 and #218 |
+| heavygee/lumibake#56 | The Windows baker round-trips every frame through system memory. At 1280x720 that is 64% of the frame loop plus a CPU core in libswscale; the Linux path already keeps it on the GPU. Worth roughly 3x Windows throughput |

@@ -185,6 +185,10 @@ For albums: **Listen** → music library → latest 20 or search → album → *
 - [x] HeroUI web interface (libraries → items → mint URL)
 - [x] Listen: latest 20 albums plus search, bake one album into a single MP4 stream URL
 - [x] Listen mix cart: hand-picked running order → one bake: [docs/listen-mix-cart.md](docs/listen-mix-cart.md)
+- [x] DJ sets: crossfade, beat-matched and continuous joins, harmonic running order: [docs/dj-sets.md](docs/dj-sets.md)
+- [x] Beat grids analysed once and kept, so a pre-warmed library bakes without the analyser
+- [ ] A live frame from the renderer while a visual bake runs (#218)
+- [ ] Publish bakes as HLS to OCI while they render (#219)
 - [x] Listen brainstorm map: [docs/listen-brainstorm.md](docs/listen-brainstorm.md)
 - [ ] Jellyfin cast API / Chromecast-style remote (aspirational)
 - [ ] Video stream generation (splash screen with instructions, etc)
