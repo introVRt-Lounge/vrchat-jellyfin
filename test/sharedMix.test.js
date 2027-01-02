@@ -44,10 +44,15 @@ function fakeLibrary(dir) {
                     controller.close();
                 },
             }),
-        record(ids, mayEncode, contributors) {
+        songMix: async (id) => ({
+            tracks: [track(id), ...Array.from({ length: 12 }, (_, i) => track(`s${i}`))],
+            reachedTarget: true,
+        }),
+        record(ids, mayEncode, contributors, shifts) {
             if (!mayEncode) return { resting: true };
             library.credited = contributors;
             library.recordings.push(ids);
+            library.shifted = shifts;
             return { poll: () => library.state };
         },
     };
@@ -264,4 +269,53 @@ test("while a tape plays only the host changes it", async (t) => {
     ash.send({ type: "pause" });
     ash.send({ type: "tape", tapeId: "one" });
     await until(() => ash.tape.id === "one");
+});
+
+test("anyone fills an empty mix from a song; replacing one is the host's, and can be undone", async (t) => {
+    const { join } = await start(t);
+    const ash = await join("ash");
+    ash.send({ type: "songmix", itemId: "seed" });
+    await until(() => ash.mix.tracks.length === 13);
+    assert.equal(ids(ash)[0], "seed");
+    assert.equal(ash.mix.canUndo, false);
+    // Thirteen generated tracks are not ash's ten.
+    ash.send({ type: "add", itemId: "mine" });
+    await until(() => ash.mix.tracks.length === 14);
+
+    ash.send({ type: "songmix", itemId: "other" });
+    await until(() => ash.notices.some((n) => /Only the host/.test(n)));
+
+    const host = await join("host-kit");
+    await until(() => host.mix?.youHost);
+    host.send({ type: "songmix", itemId: "other" });
+    await until(() => ids(host)[0] === "other" && host.mix.canUndo);
+    assert.ok(!ids(host).includes("mine"));
+    ash.send({ type: "add", itemId: "later" });
+    await until(() => ids(host).includes("later"));
+    ash.send({ type: "undo" });
+    await until(() => ash.notices.some((n) => /Only the host can undo/.test(n)));
+    host.send({ type: "undo" });
+    await until(() => ids(host)[0] === "seed");
+    assert.deepEqual(ids(host).slice(-2), ["mine", "later"]);
+    assert.equal(host.mix.canUndo, false);
+});
+
+test("a mix is reordered and key shifted as planned, and recorded that way", async (t) => {
+    const { join, library } = await start(t);
+    const asked = [];
+    library.plan = async (list, fixed) => {
+        asked.push(fixed);
+        const order = list.length === 3 && !fixed.length ? [list[0], list[2], list[1]] : undefined;
+        return { totalMs: 1, joins: [], order, shifts: [{ from: list[0], to: "c" }] };
+    };
+    const host = await join("host-kit");
+    for (const itemId of ["a", "b", "c"]) host.send({ type: "add", itemId });
+    await until(() => ids(host).join() === "a,c,b");
+    // A track moved by hand stays: it and the one it passed are both held.
+    host.send({ type: "move", itemId: "b", by: -1 });
+    await until(() => ids(host).join() === "a,b,c" && asked.at(-1).length === 2);
+    host.send({ type: "record" });
+    await until(() => host.mix.recording);
+    assert.deepEqual(library.recordings, [["a", "b", "c"]]);
+    assert.deepEqual(library.shifted, [{ from: "a", to: "c" }]);
 });

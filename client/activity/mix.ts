@@ -16,6 +16,9 @@ export type MixView = {
     }>;
     joins: Array<{ label: string; weak: boolean; up: number; down: number; mine: number }>;
     recording: { percent: number; label: string } | null;
+    /** A mix is being made from a song. */
+    making: boolean;
+    canUndo: boolean;
     /** Track ids whose file the server found to be gone. */
     missing: string[];
 };
@@ -154,6 +157,16 @@ export function mixView(options: Options) {
                     clipButton(`t:${track.itemId}`, "▶", `Preview ${track.name ?? "this track"}`, () =>
                         `/media/${options.session()}/preview/${encodeURIComponent(track.itemId)}`),
                 );
+                // Filling an empty mix is anyone's; replacing one is the host's.
+                if (!locked && !current.making && (!current.tracks.length || current.youHost)) {
+                    row.append(button("✨", "Make a mix from this song", () => {
+                        stop();
+                        options.send({ type: "songmix", itemId: track.itemId });
+                        query.value = "";
+                        found = [];
+                        draw();
+                    }));
+                }
                 if (inMix) row.append(make("span", "muted", `added by ${inMix.by}`));
                 else if (!locked) {
                     row.append(button("Add", `Add ${track.name ?? "this track"}`, () =>
@@ -168,7 +181,11 @@ export function mixView(options: Options) {
         heading.textContent = `New tape · ${count}${minutes ? ` · ${minutes} min` : ""}`;
 
         order.replaceChildren();
-        if (!current.tracks.length) {
+        if (current.making) order.append(make("p", "muted", "Making a mix…"));
+        if (current.canUndo && !locked) {
+            order.append(button("Undo", "Bring back the tracks the mix replaced", () => options.send({ type: "undo" })));
+        }
+        if (!current.tracks.length && !current.making) {
             order.append(make("p", "muted", "Nothing yet. Search above and add the first track."));
         }
         current.tracks.forEach((track, i) => {

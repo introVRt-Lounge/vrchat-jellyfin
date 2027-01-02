@@ -13,18 +13,28 @@ library, preview, add and reorder tracks, hear any join and vote on it. Each
 track shows who added it. You can remove your own tracks and the host can remove
 any. A song appears once, whichever version.
 
+**✨ Make a mix from this song**, on a search result, fills the mix with about
+half an hour of related tracks, starting with that one. Anyone may do this while
+the mix is empty. Once it holds tracks only the host may, which replaces them,
+and **Undo** brings them back along with anything added by hand since.
+
+Rough joins are fixed as the mix changes, by shifting a key or moving a track. A
+track somebody moved by hand stays where they put it.
+
 The host records it, and it goes on the shelf for everyone. Set
 `DISCORD_ACTIVITY_HOST_ROLE` to the server roles that may host, as names or ids
 separated by commas. Without it nobody can record. The host is whoever with such
 a role has been there longest; a host who drops out keeps the seat for a minute.
 
-The order is kept as people set it, as a DJ mix when the analyser is configured.
+The tape is recorded in the order shown, as a DJ mix when the analyser is
+configured.
 The tape also appears in the web app's tape history. Votes are shown in the room
 only. The mix itself is held in memory: it goes ten minutes after the room
 empties, or when the server restarts, which the update check waits for while
 anyone is in a room with a mix.
 
-Limits: 30 tracks, 10 per person; 20 searches in 10 seconds and 6 previews a
+Limits: 30 tracks, 10 added by hand per person; 4 mixes from a song a minute per
+person; 20 searches in 10 seconds and 6 previews a
 minute per person; 3 previews at once; one join rendering per room; one recording
 at a time, 5 minutes apart.
 
