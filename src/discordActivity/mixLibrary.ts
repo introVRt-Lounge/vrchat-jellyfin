@@ -6,11 +6,14 @@
  */
 import { getAudioJob } from "../audio/audioJobs";
 import { auditionedJoin, plannedSet, type CartTracks } from "../audio/cartPlan";
+import { autoFit } from "../audio/autoFit";
 import { djAnalyzerConfigured } from "../audio/djAnalyze";
+import type { JoinShift } from "../audio/joinShifts";
 import { redact } from "../audio/joinFailure";
 import { fileMissing } from "../audio/trackFile";
 import { cartBakeKey } from "../audio/listenCart";
 import { findTapeByKey, shareInDiscord } from "../audio/listenLedger";
+import { songMixFor } from "../audio/songMixFor";
 import type { TapeContributor } from "../audio/tapeContributors";
 import { NOT_NOW, startBake } from "../audio/startBake";
 import { indexedLibraryIds, searchTracksPage, songTracks, type SongTrack } from "../audio/trackIndex";
@@ -31,7 +34,14 @@ export type PlannedJoin = {
     weak: boolean;
 };
 
-export type MixPlanView = { totalMs: number; joins: PlannedJoin[] };
+export type MixPlanView = {
+    totalMs: number;
+    joins: PlannedJoin[];
+    /** The order that makes the joins work; absent when the one given does. */
+    order?: string[];
+    /** Joins to key shift. */
+    shifts?: JoinShift[];
+};
 
 /** `id` is the tape's ledger entry, which is what the shelf lists. */
 export type RecordedTape = { id: string };
@@ -45,23 +55,33 @@ export interface MixLibrary {
     search(q: string): Array<MixTrack>;
     /** Null unless the id is a track in the music index. */
     track(itemId: string): MixTrack | null;
-    plan(trackIds: string[]): Promise<MixPlanView>;
+    /** Plan the order given, fixing rough joins without moving any of `fixed`. */
+    plan(trackIds: string[], fixed: string[]): Promise<MixPlanView>;
+    /** A mix of about half an hour built from one track, which comes first. Null when it cannot be. */
+    songMix(itemId: string): Promise<{ tracks: MixTrack[]; reachedTarget: boolean } | null>;
     /** True when the media server no longer has the track's file. */
     missing(itemId: string): Promise<boolean>;
     /** Put a tape recorded here on the shelf; `addedBy` is the user id behind each track. */
     share(tapeId: string, addedBy: Record<string, string>): Promise<void>;
     /** The WAV of join `index` of these tracks' plan. */
-    join(trackIds: string[], index: number): Promise<string | null>;
+    join(trackIds: string[], index: number, shifts?: JoinShift[]): Promise<string | null>;
     /** An MP3 of the track from a little way in; the caller cuts it to length. */
     preview(itemId: string, signal: AbortSignal): Promise<ReadableStream<Uint8Array> | null>;
     /** Start recording, or find it already done; returns how to ask after it. */
-    record(trackIds: string[], mayEncode: boolean, contributors?: TapeContributor[]): { error: string } | { resting: true } | { poll: () => Recording };
+    record(
+        trackIds: string[],
+        mayEncode: boolean,
+        contributors?: TapeContributor[],
+        shifts?: JoinShift[],
+    ): { error: string } | { resting: true } | { poll: () => Recording };
 }
 
 /** The room's order is the tape's order; a DJ mix where the analyser allows one. */
-function mixOptions(trackIds: string[]) {
+function mixOptions(trackIds: string[], joins: JoinShift[] = []) {
     const dj = djAnalyzerConfigured();
-    return { trackIds, crossfade: true, beatmatch: dj, continuous: dj, reorder: false };
+    // The planner reads a shift only when the row says so, as the web app posts it.
+    const shifted = joins.map((shift) => ({ ...shift, keyShift: true }));
+    return { trackIds, crossfade: true, beatmatch: dj, continuous: dj, reorder: false, joins: shifted };
 }
 
 const runtimeMs = (ticks: number | null) => Math.round((ticks ?? 0) / 10_000);
@@ -106,11 +126,34 @@ export function mixLibrary(client: JellyfinClient): MixLibrary {
         async share(tapeId, addedBy) {
             await shareInDiscord(tapeId, true, addedBy);
         },
-        async plan(trackIds) {
-            const set = await plannedSet(mixOptions(trackIds), tracksByIds);
+        async songMix(itemId) {
+            const mix = await songMixFor(itemId, mixOptions([]), tracksByIds);
+            if (!mix) return null;
+            const rows = songTracks(mix.tracks.map((t) => t.itemId));
+            const facts = trackFacts();
+            return {
+                tracks: mix.tracks.flatMap((t) => {
+                    const row = rows.get(t.itemId);
+                    return row ? [asTrack(row, facts)] : [];
+                }),
+                reachedTarget: mix.reachedTarget,
+            };
+        },
+        async plan(trackIds, fixed) {
+            let set = await plannedSet(mixOptions(trackIds), tracksByIds);
             if (!set) return { totalMs: 0, joins: [] };
+            // The same fixing the web app's Review does, so both make the same tape.
+            const fit = autoFit(set.inputs, set.options, new Set(fixed));
+            const order = fit.moves.length
+                ? [...fit.order, ...trackIds.filter((id) => !fit.order.includes(id))]
+                : undefined;
+            if (order || fit.shifts.length) {
+                set = (await plannedSet(mixOptions(order ?? trackIds, fit.shifts), tracksByIds)) ?? set;
+            }
             const names = { blend: "Blend", "short-blend": "Short blend", loop: "Looped bar", echo: "Echo out", cut: "Clean cut" };
             return {
+                order,
+                shifts: fit.shifts,
                 totalMs: set.preview.totalMs,
                 joins: set.preview.joins.map((join) => {
                     // Judged by ear (#404), as the review screen says.
@@ -126,10 +169,10 @@ export function mixLibrary(client: JellyfinClient): MixLibrary {
                 }),
             };
         },
-        async join(trackIds, index) {
+        async join(trackIds, index, shifts) {
             try {
                 const heard = await auditionedJoin(
-                    { ...mixOptions(trackIds), join: index },
+                    { ...mixOptions(trackIds, shifts), join: index },
                     tracksByIds,
                     (itemId) => client.buildStaticAudioUrl(itemId),
                 );
@@ -149,13 +192,14 @@ export function mixLibrary(client: JellyfinClient): MixLibrary {
             );
             return upstream.ok ? (upstream.body as ReadableStream<Uint8Array> | null) : null;
         },
-        record(trackIds, mayEncode, contributors) {
+        record(trackIds, mayEncode, contributors, shifts = []) {
             const options = mixOptions(trackIds);
             const started = startBake(cartBakeKey(trackIds), ProxyManager.PROXY_TIMEOUT, "Activity mix", {
                 crossfadeSeconds: defaultCrossfadeSeconds(),
                 beatmatch: options.beatmatch,
                 continuous: options.continuous,
                 keepOrder: true,
+                joinShifts: { trackIds, shifts },
             }, mayEncode, contributors);
             if (started.kind === "refused") {
                 return started.error === NOT_NOW ? { resting: true } : { error: started.error };

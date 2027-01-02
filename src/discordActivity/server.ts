@@ -35,10 +35,13 @@ import { PREVIEW_SECONDS, type MixLibrary, type MixPlanView, type RecordedTape, 
 import {
     addTrack,
     emptyMix,
+    mayReplace,
     moveTrack,
     removeTrack,
+    replaceWithSongMix,
     settleHost,
     tally,
+    undoReplace,
     voteJoin,
     type Mix,
     type Person,
@@ -62,6 +65,7 @@ const RECORD_POLL_MS = 1000;
 const SEARCHES_PER_10_SEC = 20;
 const PREVIEWS_PER_MINUTE = 6;
 const PREVIEWS_AT_ONCE = 3;
+const SONG_MIXES_PER_MINUTE = 4;
 /** How long a missing file is remembered before it is offered again. */
 const MISSING_TTL_MS = 10 * 60 * 1000;
 /** A clip of this length at the preview's bitrate. */
@@ -128,7 +132,10 @@ type Room = {
     picked: string | null;
     recording: { poll: () => Recording; percent: number; label: string; timer: NodeJS.Timeout } | null;
     plan: MixPlanView & { rev: number };
-    planning: boolean;
+    /** The joins being worked out, if they are. */
+    replanning: Promise<void> | null;
+    /** A mix is being made from a song. */
+    making?: boolean;
     /** The join being rendered, if one is. */
     rendering: string | null;
     /** The mix's files are being looked at, ahead of a recording. */
@@ -167,6 +174,7 @@ export function createActivityServer(opts: ActivityServerOptions): ActivityServe
     let lastRecordAt = -Infinity;
     const searches = new Map<string, number[]>();
     const previews = new Map<string, number[]>();
+    const songMixes = new Map<string, number[]>();
     const previewing = new Set<string>();
     /** Tracks whose file was gone when last looked at, and when that was. */
     const gone = new Map<string, number>();
@@ -352,6 +360,8 @@ export function createActivityServer(opts: ActivityServerOptions): ActivityServe
                 res.status(401).end();
                 return;
             }
+            // The join is heard with whatever was done to make it work.
+            await replan(room);
             const index = Number(req.params.index);
             const ids = room.mix.tracks.map((t) => t.itemId);
             if (Number(req.query.rev) !== room.mix.rev || !Number.isInteger(index) || index < 0 || index >= ids.length - 1) {
@@ -365,7 +375,7 @@ export function createActivityServer(opts: ActivityServerOptions): ActivityServe
             }
             room.rendering = wanted;
             try {
-                const file = await library.join(ids, index);
+                const file = await library.join(ids, index, room.plan.shifts);
                 if (!file) {
                     res.status(404).end();
                     return;
@@ -474,6 +484,8 @@ export function createActivityServer(opts: ActivityServerOptions): ActivityServe
                 };
             }),
             recording: room.recording && { percent: room.recording.percent, label: room.recording.label },
+            making: Boolean(room.making),
+            canUndo: Boolean(mix.before) && mix.hostId === userId,
             missing: [...gone.keys()].filter(isGone),
         };
     };
@@ -507,24 +519,78 @@ export function createActivityServer(opts: ActivityServerOptions): ActivityServe
     };
 
     /** Work out the joins of the current order; one at a time, latest order last. */
-    const replan = async (room: Room) => {
-        if (!library || room.planning) return;
-        room.planning = true;
-        try {
-            while (room.plan.rev !== room.mix.rev) {
-                const rev = room.mix.rev;
-                const ids = room.mix.tracks.map((t) => t.itemId);
-                const planned = ids.length
-                    ? await library.plan(ids).catch((error) => {
-                          console.error("Activity mix plan failed:", error instanceof Error ? error.name : "error");
-                          return { totalMs: 0, joins: [] };
-                      })
-                    : { totalMs: 0, joins: [] };
-                room.plan = { ...planned, rev };
+    const replan = (room: Room): Promise<void> => {
+        if (!library || room.plan.rev === room.mix.rev) return Promise.resolve();
+        return (room.replanning ??= (async () => {
+            // So the promise is stored before it can finish.
+            await null;
+            try {
+                while (room.plan.rev !== room.mix.rev) await planOnce(room);
+            } finally {
+                room.replanning = null;
+            }
+        })());
+    };
+
+    const planOnce = async (room: Room) => {
+        const { mix } = room;
+        const rev = mix.rev;
+        const ids = mix.tracks.map((t) => t.itemId);
+        const planned: MixPlanView = ids.length
+            ? await library!.plan(ids, ids.filter((id) => mix.pinned.has(id))).catch((error) => {
+                  console.error("Activity mix plan failed:", error instanceof Error ? error.name : "error");
+                  return { totalMs: 0, joins: [] };
+              })
+            : { totalMs: 0, joins: [] };
+        // The mix changed meanwhile: this answer is for an order nobody has now.
+        if (mix.rev === rev && planned.order) {
+            const at = new Map(planned.order.map((id, i) => [id, i]));
+            const moved = mix.tracks.filter((t, i) => at.get(t.itemId) !== i);
+            mix.tracks = [...mix.tracks].sort((a, b) => at.get(a.itemId)! - at.get(b.itemId)!);
+            if (moved.length) {
+                mix.rev += 1;
+                room.plan = { ...planned, rev: mix.rev };
+                for (const ws of room.sockets.keys()) notice(ws, "Moved tracks so the joins work.");
                 broadcast(room);
+                return;
+            }
+        }
+        room.plan = { ...planned, rev };
+        broadcast(room);
+    };
+
+    /** Replace the mix with one built from a track. */
+    const makeSongMix = async (room: Room, ws: WebSocket, who: Person, itemId: string) => {
+        if (!library) return;
+        const track = library.track(itemId);
+        if (!track) return notice(ws, "That track is not in the library.");
+        if (!mayReplace(room.mix, who.userId)) return notice(ws, "Only the host can replace the mix.");
+        if (room.making) return notice(ws, "A mix is already being made.");
+        if (!allow(songMixes, who.userId, SONG_MIXES_PER_MINUTE, 60_000)) {
+            return notice(ws, "That is a lot of mixes; give it a minute.");
+        }
+        room.making = true;
+        broadcast(room);
+        try {
+            if (await lookFor(itemId)) return notice(ws, goneText(itemId));
+            const made = await library.songMix(itemId);
+            if (!made) return notice(ws, "Could not make a mix from that song.");
+            const found = await Promise.all(made.tracks.map((t) => lookFor(t.itemId)));
+            const tracks = made.tracks.filter((_, i) => !found[i]);
+            if (tracks.length < 2) return notice(ws, "There are no related songs to mix with that one.");
+            if (room.recording) return notice(ws, "The mix is locked while it records.");
+            const replaced = room.mix.tracks.length;
+            const refused = replaceWithSongMix(room.mix, who, tracks);
+            if (refused) return notice(ws, refused);
+            const short = made.reachedTarget ? "" : " The library ran out of related songs before 30 minutes.";
+            const took = replaced ? " The host can undo it." : "";
+            for (const socket of room.sockets.keys()) {
+                notice(socket, `${who.name} made a mix from ${track.name ?? "a song"}.${took}${short}`);
             }
         } finally {
-            room.planning = false;
+            room.making = false;
+            broadcast(room);
+            void replan(room);
         }
     };
 
@@ -567,6 +633,8 @@ export function createActivityServer(opts: ActivityServerOptions): ActivityServe
         const missing = ids.find((_, i) => found[i]);
         if (missing) return notice(ws, `${goneText(missing)} Remove it to record.`);
         // The mix or the host may have changed while we looked.
+        // The tape is cut with the order and key shifts the joins were planned with.
+        await replan(room);
         if (room.mix.hostId !== userId || room.recording || room.mix.tracks.length < 2) return;
         const busy = [...rooms.values()].some((other) => other.recording);
         const wait = lastRecordAt + RECORD_GAP_MS - now();
@@ -581,11 +649,17 @@ export function createActivityServer(opts: ActivityServerOptions): ActivityServe
             credit = addContributor(credit, { name, picture, discordUserId: id }, false);
         }
         // Too soon for a new encode still allows a tape that already exists.
-        const started = library.record(room.mix.tracks.map((t) => t.itemId), wait <= 0, credit);
+        const started = library.record(
+            room.mix.tracks.map((t) => t.itemId),
+            wait <= 0,
+            credit,
+            room.plan.shifts,
+        );
         if ("error" in started) return notice(ws, "This mix cannot be recorded here yet.");
         if ("resting" in started) {
             return notice(ws, `Recording is resting; try again in ${Math.ceil(wait / 60_000)} min.`);
         }
+        room.mix.before = null;
         const first = started.poll();
         if (first.state === "ready") return finishRecording(room, first.tape, names);
         if (wait <= 0) lastRecordAt = now();
@@ -623,8 +697,16 @@ export function createActivityServer(opts: ActivityServerOptions): ActivityServe
             return refused ? notice(ws, refused) : broadcast(room);
         }
         if (room.recording) return notice(ws, "The mix is locked while it records.");
+        if (type === "songmix") {
+            void makeSongMix(room, ws, who, id).catch((error) => {
+                console.error("Activity mix from a song failed:", error instanceof Error ? error.name : "error");
+                notice(ws, "Could not make a mix from that song.");
+            });
+            return;
+        }
         let refused: string | null;
-        if (type === "add") {
+        if (type === "undo") refused = undoReplace(room.mix, who);
+        else if (type === "add") {
             const track = library.track(id);
             if (track && isGone(id)) refused = goneText(id);
             else refused = track ? addTrack(room.mix, who, track) : "That track is not in the library.";
@@ -670,7 +752,7 @@ export function createActivityServer(opts: ActivityServerOptions): ActivityServe
                 picked: null,
                 recording: null,
                 plan: { rev: 0, totalMs: 0, joins: [] },
-                planning: false,
+                replanning: null,
                 rendering: null,
             };
             rooms.set(instanceId, room);
@@ -710,7 +792,7 @@ export function createActivityServer(opts: ActivityServerOptions): ActivityServe
                 return;
             }
             const type = message?.type;
-            if (["add", "remove", "move", "vote", "record"].includes(type as string)) {
+            if (["add", "remove", "move", "vote", "record", "songmix", "undo"].includes(type as string)) {
                 onMix(joined, ws, session, message);
                 return;
             }
